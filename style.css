@@ -32,6 +32,8 @@ button, input, select { font: inherit; color: inherit; }
 .type-form { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
 .type-form input { width: 110px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 .type-form input:focus { outline: 2px solid var(--rune-w); border-color: transparent; }
+.type-form .type-go { min-height: 0; padding: 4px 10px; font-size: 13px; }   /* v1.1.9: visible submit for typed moves */
+.type-form .type-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* read by screen readers; the box's own hint shows on screen */
 
 /* side panel */
 .side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }

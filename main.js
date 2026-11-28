@@ -56,7 +56,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.1.8');
+    worker = new Worker('engine.worker.js?v=1.1.9');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -383,11 +383,22 @@
     if (unrated) { el.textContent = 'Unrated game'; $('saveBtn').textContent = 'Not rated'; }
     $('saveBtn').hidden = !rated();
     if (!rated()) { $('saveBtn').disabled = true; $('saveBtn').textContent = 'Casual game'; el.className = 'result-delta neutral'; el.textContent = 'Not rated'; $('saveNote').textContent = 'Switch to Rated before your next game to play for the leaderboard.'; }
+    // v1.1.9: a Casual win is the moment to invite a newcomer onto the leaderboard (no sign-up, one name)
+    const invite = !rated() && res === 'W' && !profile.handle && window.SBLadder.isLiveConfigured();
+    $('joinBtn').hidden = !invite;
+    if (invite) $('saveNote').textContent = 'Nice win! Pick a name (no sign-up) and your next game is Rated, so wins like this climb the leaderboard.';
     else if (game.sanHistory.length < 2) { $('saveBtn').disabled = true; $('saveBtn').textContent = 'Too short to rate'; el.textContent = ''; $('saveNote').textContent = ''; }
     $('reportBtn').hidden = game.sanHistory.length < 2;
     $('resultOverlay').hidden = false;
-    ($('saveBtn').hidden ? $('againBtn') : $('saveBtn')).focus();
+    ($('saveBtn').hidden ? ($('joinBtn').hidden ? $('againBtn') : $('joinBtn')) : $('saveBtn')).focus();
   }
+  $('joinBtn').onclick = async () => {
+    if (!(await askName())) return;
+    setMode('rated');
+    $('joinBtn').hidden = true;
+    $('saveNote').textContent = `You're in, ${profile.handle}! Your next game is Rated.`;
+    toast(`You're in, ${profile.handle}! Your next game is Rated.`, 4000);
+  };
 
   function recordFor(res, reason) {
     return {
@@ -1011,6 +1022,7 @@
         if (renamed && ladderData && ladderData.me && window.SBLadder.mode === 'live') {
           window.SBLadder.rename(profile.player_id, profile.secret, n).then((ok) => { if (!ok) toast('Could not rename on the leaderboard. Try again later.'); refreshLadder(); });
         }
+        if (!profile.handle) track('name-picked');
         profile.handle = n;
         if (!$('startChoice').hidden) { const pick = document.querySelector('input[name=start]:checked'); profile.start = pick ? Number(pick.value) : 800; }
         if (!profile.start) profile.start = 1200; // players from before v0.4 started at 1200
@@ -1529,7 +1541,7 @@
     try { if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ text: txt }); return; } } catch (e) { /* fall back to copying */ }
     try { await navigator.clipboard.writeText(txt); toast('Result copied. Paste it anywhere.'); } catch (e) { toast('Select the text above to copy it.'); }
   };
-  $('puzzleNameBtn').onclick = async () => { $('puzzleOverlay').hidden = true; await askName(); toast('Named! Your times count from tomorrow’s puzzle.', 4000); };
+  $('puzzleNameBtn').onclick = async () => { $('puzzleOverlay').hidden = true; if (await askName()) toast('Named! Your times count from tomorrow’s puzzle.', 4000); };
   updatePuzzleDot();
   setInterval(updatePuzzleDot, 60000);
 

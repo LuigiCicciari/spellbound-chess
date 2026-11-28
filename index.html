@@ -31,7 +31,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.1.8">
+  <link rel="stylesheet" href="style.css?v=1.1.9">
 </head>
 <body>
   <div class="app" id="app">
@@ -84,8 +84,9 @@
           <span class="status-left"><span class="mode-chip" id="modeChip">Casual</span><span id="status" aria-live="polite">Your move</span></span>
           <span class="status-right">
             <form id="typeForm" class="type-form" autocomplete="off">
-              <label for="typeMove">Type a move</label>
-              <input id="typeMove" placeholder="Nf3 or e2e4" maxlength="8" spellcheck="false">
+              <label for="typeMove" class="type-label">Type a move (like Nf3 or e2e4)</label>
+              <input id="typeMove" placeholder="Type a move" title="Type a move, like Nf3 or e2e4" maxlength="8" spellcheck="false">
+              <button type="submit" class="btn type-go" id="typeGo">Play</button>
             </form>
             <button class="link status-fb" type="button" id="fbFromStatus">💬 Feedback</button>
           </span>
@@ -201,6 +202,7 @@
       <div class="result-delta" id="resultDelta"></div>
       <div class="dialog-buttons">
         <button class="btn primary" id="saveBtn">Save to leaderboard</button>
+        <button class="btn primary" id="joinBtn" hidden>Pick a name</button>
         <button class="btn" id="againBtn">Play again</button>
         <button class="btn" id="replayBtn">Replay moves</button>
         <button class="btn" id="reportBtn">📜 Battle report</button>
@@ -348,21 +350,21 @@
   <div class="toast" id="toast" role="status" hidden></div>
   <div class="update-bar" id="updateBar" role="status" hidden>A new version of Spellbound Chess is ready. <button class="btn primary" id="updateBtn">Reload</button><button class="btn" id="updateLater" aria-label="Not now">Later</button></div>
 
-  <script src="config.js?v=1.1.8"></script>
-  <script src="rules.js?v=1.1.8"></script>
-  <script src="openings.js?v=1.1.8"></script>
-  <script src="engine.js?v=1.1.8"></script>
-  <script src="audio.js?v=1.1.8"></script>
-  <script src="render.js?v=1.1.8"></script>
-  <script src="ladder.js?v=1.1.8"></script>
-  <script src="sf.js?v=1.1.8"></script>
+  <script src="config.js?v=1.1.9"></script>
+  <script src="rules.js?v=1.1.9"></script>
+  <script src="openings.js?v=1.1.9"></script>
+  <script src="engine.js?v=1.1.9"></script>
+  <script src="audio.js?v=1.1.9"></script>
+  <script src="render.js?v=1.1.9"></script>
+  <script src="ladder.js?v=1.1.9"></script>
+  <script src="sf.js?v=1.1.9"></script>
   <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }</script>
   <script type="module">
     // Load the 3D board if the browser can; otherwise the flat board is used.
     try {
-      await Promise.race([import('./render3d.js?v=1.1.8'), new Promise((_, no) => setTimeout(() => no(new Error('the 3D files took too long to load')), 15000))]);
+      await Promise.race([import('./render3d.js?v=1.1.9'), new Promise((_, no) => setTimeout(() => no(new Error('the 3D files took too long to load')), 15000))]);
     } catch (e) { window.SB3DError = (e && e.message) || String(e); console.warn('Spellbound Chess: 3D board unavailable, using the flat board.', e); }
-    const s = document.createElement('script'); s.src = 'main.js?v=1.1.8'; document.body.appendChild(s);
+    const s = document.createElement('script'); s.src = 'main.js?v=1.1.9'; document.body.appendChild(s);
   </script>
   <!-- Anonymous visit counter (GoatCounter: no cookies, no personal data, no consent banner needed). -->
   <script data-goatcounter="https://spellbound.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
