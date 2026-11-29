@@ -58,7 +58,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.1.10');
+    worker = new Worker('engine.worker.js?v=1.1.11');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -103,10 +103,11 @@
     clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, ms || 2200);
   }
   function setStatus(text, isCheck) { const s = $('status'); s.textContent = text; s.classList.toggle('check', !!isCheck); }
-  function confirmBox(title, text) {
+  function confirmBox(title, text, labels) {
     return new Promise((resolve) => {
       $('confirmTitle').textContent = title; $('confirmText').textContent = text; $('confirmOverlay').hidden = false;
-      const done = (v) => { $('confirmOverlay').hidden = true; $('confirmYes').onclick = $('confirmNo').onclick = null; confirmResolve = null; resolve(v); };
+      $('confirmYes').textContent = (labels && labels.yes) || 'Yes'; $('confirmNo').textContent = (labels && labels.no) || 'No';
+      const done = (v) => { $('confirmOverlay').hidden = true; $('confirmYes').onclick = $('confirmNo').onclick = null; confirmResolve = null; $('confirmYes').textContent = 'Yes'; $('confirmNo').textContent = 'No'; resolve(v); };
       confirmResolve = done;
       $('confirmYes').onclick = () => done(true); $('confirmNo').onclick = () => done(false);
       $('confirmYes').focus();
@@ -259,8 +260,27 @@
     updateButtons();
   }
 
+  /* v1.1.11: in a Casual game, once the stones are hopelessly behind (down a queen or more after move 10, and you
+     still have mating material), they offer their surrender once: accept the win, or play on to checkmate.
+     Rated games are always played to the end (the server only accepts "resign" from the player). */
+  let surrenderAskedGid = null;
+  function stonesShouldResign() {
+    if (watching || puzzle || rated() || game.sanHistory.length < 20) return false;
+    const me = playerColor, them = me === 'w' ? 'b' : 'w';
+    const mine = material(me), theirs = material(them);
+    const canMate = game.board.some((p) => p && colorOf(p) === me && 'QRP'.includes(typeOf(p))) || mine >= 6;
+    return canMate && mine - theirs >= 9;
+  }
   async function engineTurn() {
     const token = gameToken;
+    if (surrenderAskedGid !== gameGid && stonesShouldResign()) {
+      surrenderAskedGid = gameGid;
+      setStatus('The stones offer their surrender');
+      const accept = await confirmBox('The stones are beaten', 'They offer their surrender. Take the win now, or play on and finish them with checkmate?', { yes: 'Accept victory', no: 'Play on to checkmate' });
+      if (token !== gameToken || phase === 'over') return;
+      track(accept ? 'surrender-accepted' : 'surrender-declined');
+      if (accept) { await endGame(playerColor === 'w' ? '1-0' : '0-1', 'resign'); return; }
+    }
     phase = 'engine'; updateButtons();
     setStatus('The stones are thinking…');
     const side = game.turn;
@@ -344,6 +364,9 @@
     } else if (draw) {
       setStatus('Draw');
       await R.bow([game.kingSquare('w'), game.kingSquare('b')]);
+    } else if (reason === 'resign' && playerWon) {
+      setStatus('The stones resign');
+      if (R.surrender) await R.surrender(game.kingSquare(playerColor === 'w' ? 'b' : 'w'));
     } else setStatus(reason === 'timeout' ? (playerWon ? 'The stones ran out of time' : 'You ran out of time') : (playerWon ? 'You win' : 'You resigned'));
     if (endToken !== gameToken) return;
     if (watching) {
@@ -392,8 +415,32 @@
     else if (game.sanHistory.length < 2) { $('saveBtn').disabled = true; $('saveBtn').textContent = 'Too short to rate'; el.textContent = ''; $('saveNote').textContent = ''; }
     $('reportBtn').hidden = game.sanHistory.length < 2;
     $('resultOverlay').hidden = false;
+    showNextStep(res);
     ($('saveBtn').hidden ? ($('joinBtn').hidden ? $('againBtn') : $('joinBtn')) : $('saveBtn')).focus();
   }
+  /* v1.1.11: one clear next thing after every game: the next level after a win, today's puzzle otherwise. */
+  let nextAction = null;
+  function showNextStep(res) {
+    const h = puzzleHistory()[puzzleDay()];
+    const puzzleOpen = !(h && h.solved !== undefined) && puzzleDay() >= 1;
+    let text = '', btn = '';
+    nextAction = null;
+    if (res === 'W' && level < 7) {
+      const n = level + 1;
+      text = `Ready for Level ${n}, ${LEVELS[n].name}?`; btn = `Play Level ${n}`;
+      nextAction = () => { track('next-level'); $('level').value = String(n); settings.level = n; saveSettings(); newGame(); };
+    } else if (puzzleOpen) {
+      text = "Try today's puzzle: about 2 minutes, new every day."; btn = '🧩 Today’s puzzle';
+      nextAction = () => { track('next-puzzle'); $('resultOverlay').hidden = true; openPuzzle(false); };
+    } else if (res === 'L' && level > 1) {
+      const n = level - 1;
+      text = `Warm up against Level ${n}, ${LEVELS[n].name}?`; btn = `Play Level ${n}`;
+      nextAction = () => { track('next-level-down'); $('level').value = String(n); settings.level = n; saveSettings(); newGame(); };
+    }
+    $('nextStep').hidden = !nextAction;
+    $('nextStepText').textContent = text; $('nextStepBtn').textContent = btn;
+  }
+  $('nextStepBtn').onclick = () => { if (nextAction) nextAction(); };
   $('joinBtn').onclick = async () => {
     if (!(await askName())) return;
     setMode('rated');
@@ -1643,9 +1690,10 @@
   /* Test hook: start from a given position (used for automated checks; doesn't affect normal play). */
   window.__spellbound = {
     setClock(ms) { if (clock) { clock.w = ms; clock.b = ms; } },
-    loadFen(fen, color) {
+    loadFen(fen, color, pad) {
       gameToken++; $('resultOverlay').hidden = true;
       game = new Game(fen); playerColor = color || game.turn; lastMove = null; gameOver = null; savedThisGame = false; gameGid = newGid();
+      if (pad) for (let i = 0; i < pad; i++) game.sanHistory.push('…');   // tests: pretend the game is already this many plies old
       level = Number($('level').value);
       R.setOrientation(playerColor, game.board); syncBoard();
       if (game.turn === playerColor) { phase = 'player'; setStatus('Your move'); } else engineTurn();
