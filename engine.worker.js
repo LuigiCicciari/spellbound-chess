@@ -1,5 +1,7 @@
 /* Runs the computer opponent off the main thread so the board never freezes. */
-importScripts('rules.js?v=1.0.1', 'engine.js?v=1.0.1');
+// The version tag comes from the page that starts the worker (engine.worker.js?v=…), so cached copies refresh with each release.
+const V = new URL(self.location.href).searchParams.get('v') || '1';
+importScripts('rules.js?v=' + V, 'engine.js?v=' + V);
 self.onmessage = (e) => {
   const { id, kind, fen, level, sanHistory, book, color } = e.data;
   try {

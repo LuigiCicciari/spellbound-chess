@@ -29,6 +29,8 @@
   let phase = 'idle'; // player | engine | animating | over | replay
   let selected = null, pointerDownSq = null, dragStarted = false, downPos = null, pendingCycle = null;
   let lastMove = null, gameOver = null, gameStart = Date.now(), savedThisGame = false;
+  const newGid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  let gameGid = newGid();   // v1.1.10: each game's own id, so its unsent record never overwrites another game's
   let book = null, ladderData = null, ladderTab = 'all';
   let promoResolve = null, confirmResolve = null; // open dialogs that must close when a game ends
   let gameToken = 0;
@@ -56,7 +58,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.1.9');
+    worker = new Worker('engine.worker.js?v=1.1.10');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -230,13 +232,13 @@
   /* ---------- game flow ---------- */
   async function newGame() {
     endPuzzle();
-    if (store.get(PENDING, null) && !saveInFlight) flushPending();
+    if (Object.keys(pendAll()).length) flushPending(true);
     if (reviewState) endReview(false);
     reportToken++; $('reportOverlay').hidden = true;
     gameToken++;
     $('resultOverlay').hidden = true; $('promo').hidden = true; $('hintPanel').hidden = true;
     R.setThinking('w', false); R.setThinking('b', false); R.showArrow(-1);
-    game = new Game(); lastMove = null; gameOver = null; selected = null; savedThisGame = false; gameStart = Date.now();
+    game = new Game(); lastMove = null; gameOver = null; selected = null; savedThisGame = false; gameStart = Date.now(); gameGid = newGid();
     unrated = false;
     mode = settings.mode; updateMode();
     watching = false; $('watchBtn').textContent = '▶ Watch';
@@ -324,8 +326,8 @@
     {
       const pw = (result === '1-0' && playerColor === 'w') || (result === '0-1' && playerColor === 'b');
       const res = result === '1/2-1/2' ? 'D' : pw ? 'W' : 'L';
-      if (wasRated && !unrated && !watching && profile.handle && profile.start && game.sanHistory.length >= 2) store.set(PENDING, recordFor(res, reason));
-      else clearPending();
+      if (wasRated && !unrated && !watching && profile.handle && profile.start && game.sanHistory.length >= 2) pendSet(gameGid, recordFor(res, reason));
+      else pendDel(gameGid);
     }
     updateMode(); setTimeout(() => offerUpdate(), 2500);
     if (promoResolve) promoResolve(null);
@@ -410,23 +412,43 @@
   }
   /* A rated game in progress is kept as "resigned" in this browser, so closing the page or starting over
      mid-game still counts as a loss. It's cleared the moment the game ends normally. */
-  const PENDING = 'spellbound.pending';
-  let saveInFlight = false;   // a save is on its way: don't send the same game again from the pending record
+  /* v1.1.10: one record per game (keyed by gameGid) instead of a single slot, so a game that failed to send is
+     never overwritten by the next rated game, and a slow save of one game can't wipe another game's record. */
+  const PENDING_OLD = 'spellbound.pending', PENDING = 'spellbound.pendingGames';
+  const inFlight = new Set();   // gids being sent right now: never sent twice at once
+  function pendAll() {
+    let all = store.get(PENDING, null);
+    if (!all || typeof all !== 'object' || Array.isArray(all)) all = {};
+    const old = store.get(PENDING_OLD, null);                     // a record left by v1.1.9 or earlier
+    if (old) { all['old-' + Date.now().toString(36)] = old; try { localStorage.removeItem(PENDING_OLD); } catch (e) { /* ignore */ } store.set(PENDING, all); }
+    return all;
+  }
+  function pendSet(gid, rec) { const all = pendAll(); all[gid] = rec; store.set(PENDING, all); }
+  function pendDel(gid) { const all = pendAll(); if (gid in all) { delete all[gid]; store.set(PENDING, all); } }
   function notePending() {
     if (puzzle) return;
-    if (unrated || !rated()) { clearPending(); return; }
+    if (unrated || !rated()) { pendDel(gameGid); return; }
     if (watching || !profile.handle || !profile.start || phase === 'over' || phase === 'replay' || game.sanHistory.length < 2) return;
-    store.set(PENDING, recordFor('L', 'resign'));
+    pendSet(gameGid, recordFor('L', 'resign'));
   }
-  function clearPending() { try { localStorage.removeItem(PENDING); } catch (e) { /* ignore */ } }
-  async function flushPending() {
-    const rec = store.get(PENDING, null);
-    if (!rec || rec.player_id !== profile.player_id) { clearPending(); return; }
-    clearPending();
-    if (!window.SBLadder.verify(rec)) return;
-    const r = await window.SBLadder.save(rec, profile.secret);
-    if (r.error && r.transient && !store.get(PENDING, null)) store.set(PENDING, rec);   // keep it for the next visit
-    if (!r.error) { toast(rec.termination === 'resign' ? 'Your unfinished game was counted as a resignation.' : 'Your last game has been saved to the leaderboard.', 4000); refreshLadder(); }
+  // Sends every unsent game. The game being played right now is left alone unless we're leaving it (New game).
+  async function flushPending(includeCurrent) {
+    const all = pendAll();
+    let sent = 0, lastRec = null;
+    for (const [gid, rec] of Object.entries(all)) {
+      if (inFlight.has(gid) || (!includeCurrent && gid === gameGid && phase !== 'over')) continue;
+      if (!rec || rec.player_id !== profile.player_id) { pendDel(gid); continue; }
+      if (!window.SBLadder.verify(rec)) { pendDel(gid); continue; }
+      inFlight.add(gid);
+      const r = await window.SBLadder.save(rec, profile.secret).finally(() => inFlight.delete(gid));
+      if (r.error && r.transient) continue;          // keep it for the next visit
+      pendDel(gid);
+      if (!r.error) { sent++; lastRec = rec; }
+    }
+    if (sent) {
+      toast(sent > 1 ? `${sent} earlier games have been saved to the leaderboard.` : lastRec.termination === 'resign' ? 'Your unfinished game was counted as a resignation.' : 'Your last game has been saved to the leaderboard.', 4000);
+      refreshLadder();
+    }
   }
 
   async function saveGame() {
@@ -434,19 +456,21 @@
     if (!profile.handle || !profile.start) { const ok = await askName(); if (!ok) return; }
     const rec = recordFor(gameOver.res, gameOver.reason);
     if (rec.ply_count < 2) return;
-    if (!window.SBLadder.verify(rec)) { clearPending(); $('saveNote').textContent = 'This game could not be verified, so it was not saved.'; return; }
+    const gid = gameGid;
+    if (!window.SBLadder.verify(rec)) { pendDel(gid); $('saveNote').textContent = 'This game could not be verified, so it was not saved.'; return; }
+    if (inFlight.has(gid)) return;                   // already on its way (sent from the unsent list)
     savedThisGame = true;
     $('saveBtn').disabled = true; $('saveBtn').textContent = 'Saving…';
     const before = myStats().rating;
-    saveInFlight = true;
-    const r = await window.SBLadder.save(rec, profile.secret).finally(() => { saveInFlight = false; });
+    inFlight.add(gid);
+    const r = await window.SBLadder.save(rec, profile.secret).finally(() => inFlight.delete(gid));
     if (r.error) {
-      if (!r.transient) clearPending();             // a refusal is final; a server or network hiccup is sent again next visit
+      if (!r.transient) pendDel(gid);             // a refusal is final; a server or network hiccup is sent again next visit
       savedThisGame = false; $('saveBtn').disabled = false; $('saveBtn').textContent = 'Try again';
       $('saveNote').textContent = r.transient ? "Couldn't reach the leaderboard. Try again, or it will be sent on your next visit." : `Not saved: ${r.error}.`;
       return;
     }
-    clearPending();                                  // saved: nothing left to send later
+    pendDel(gid);                                    // saved: nothing left to send later (only this game's record)
     await refreshLadder();
     const after = myStats().rating;
     countUp($('rating'), before, after);
@@ -665,7 +689,7 @@
     reportToken++; $('reportOverlay').hidden = true;
     gameToken++;
     $('resultOverlay').hidden = true; $('promo').hidden = true; $('hintPanel').hidden = true;
-    game = new Game(); lastMove = null; gameOver = null; selected = null;
+    game = new Game(); lastMove = null; gameOver = null; selected = null; gameGid = newGid();
     watching = true; playerColor = null; level = Number($('level').value);
     unrated = false; clock = null; showClocks(false);
     $('watchBtn').textContent = '■ Stop';
@@ -728,7 +752,7 @@
     const b = $('sideToggle'); if (!b) return;
     b.textContent = closed ? '☰' : '⇥';
     const t = closed ? 'Show the side panel' : 'Hide the side panel';
-    b.title = t; b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', closed ? 'true' : 'false');
+    b.title = t; b.setAttribute('aria-expanded', closed ? 'false' : 'true');   // one label, state via aria-expanded
     try { localStorage.setItem(SIDE_KEY, closed ? '1' : '0'); } catch (e) { /* storage blocked */ }
   }
   try { if (localStorage.getItem(SIDE_KEY) === '1') setSide(true); } catch (e) { /* storage blocked */ }
@@ -1062,7 +1086,7 @@
     const v = $('recoveryInput').value.trim();
     const mm = /^([0-9a-f-]{36})\.([0-9a-f]{24,})$/i.exec(v);
     if (!mm) { $('recoveryNote').textContent = "That doesn't look like a recovery code."; return; }
-    profile.player_id = mm[1].toLowerCase(); profile.secret = mm[2].toLowerCase(); profile.start = profile.start || 800;
+    profile.player_id = mm[1].toLowerCase(); profile.secret = mm[2].toLowerCase(); profile.start = profile.start || 800; profile.restored = true;
     store.set('spellbound.profile', profile);
     $('recoveryNote').textContent = 'Restored. Loading your rating…';
     refreshLadder().then(() => { if (ladderData && ladderData.me) { $('startChoice').hidden = true; } });
@@ -1071,7 +1095,9 @@
   /* ---------- rating tile + ladder ---------- */
   async function refreshLadder() {
     levelCache.clear();
-    ladderData = await window.SBLadder.board(profile.player_id);
+    // v1.1.10: players without a name don't send their random ID (privacy page: unnamed play sends nothing about
+    // you). A restored recovery code still looks itself up so the name comes back.
+    ladderData = await window.SBLadder.board(profile.handle || profile.restored ? profile.player_id : null);
     if (ladderData.me && !profile.handle) { const top = ladderData.ranked.find((p) => p.player_id === profile.player_id); if (top) profile.handle = top.handle; }
     const live = ladderData.mode === 'live';
     $('chip').textContent = live ? '● LIVE' : '○ LOCAL'; $('chip').classList.toggle('live', live);
@@ -1329,7 +1355,7 @@
     R.setThinking('w', false); R.setThinking('b', false); R.showArrow(-1);
     watching = false; $('watchBtn').textContent = '▶ Watch';
     clock = null; showClocks(false);
-    game = new Game(e.fen); lastMove = null; gameOver = null; selected = null; savedThisGame = true; unrated = true;
+    game = new Game(e.fen); lastMove = null; gameOver = null; selected = null; savedThisGame = true; unrated = true; gameGid = newGid();
     const firstColor = game.turn;
     playerColor = firstColor === 'w' ? 'b' : 'w';               // the stones play the setup move, you answer
     puzzle = { day, e, solution: e.solution, practice, step: 0, mistakes: 0, line: [], t0: 0, over: false, firstColor,
@@ -1619,7 +1645,7 @@
     setClock(ms) { if (clock) { clock.w = ms; clock.b = ms; } },
     loadFen(fen, color) {
       gameToken++; $('resultOverlay').hidden = true;
-      game = new Game(fen); playerColor = color || game.turn; lastMove = null; gameOver = null; savedThisGame = false;
+      game = new Game(fen); playerColor = color || game.turn; lastMove = null; gameOver = null; savedThisGame = false; gameGid = newGid();
       level = Number($('level').value);
       R.setOrientation(playerColor, game.board); syncBoard();
       if (game.turn === playerColor) { phase = 'player'; setStatus('Your move'); } else engineTurn();
@@ -1655,6 +1681,6 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
   if (!R.is3D && flatWhy) setTimeout(() => toast(`Showing the flat board: ${flatWhy}.`, 7000), 1200); // says why, so it can be fixed
   if (!settings.seenHelp) showHelp(false);
-  refreshLadder().then(flushPending);
+  refreshLadder().then(() => flushPending(false));
   newGame();
 })();

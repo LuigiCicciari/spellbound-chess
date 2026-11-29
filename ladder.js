@@ -125,9 +125,9 @@
         let vis = '&hidden=is.false';
         try { await rest('players?select=hidden&limit=1'); } catch (e) { vis = ''; }
         const top = await rest(`players?select=${cols}&games=gte.${PROVISIONAL}${vis}&order=rating.desc,games.desc&limit=10`, { count: true, headers: { Prefer: 'count=exact' } });
-        const meRows = await rest(`players?select=${cols}&player_id=eq.${encodeURIComponent(playerId)}`);
+        const meRows = playerId ? await rest(`players?select=${cols}&player_id=eq.${encodeURIComponent(playerId)}`) : [];
         const today = await rest('today_board?select=player_id,handle,gain,games&order=gain.desc&limit=10');
-        const hist = await rest(`games?select=created_at,level,player_color,result,rating_before,rating_after&player_id=eq.${encodeURIComponent(playerId)}&order=created_at.desc&limit=500`);
+        const hist = playerId ? await rest(`games?select=created_at,level,player_color,result,rating_before,rating_after&player_id=eq.${encodeURIComponent(playerId)}&order=created_at.desc&limit=500`) : [];
         hist.reverse();                                  // newest 500, oldest first
         const m = meRows[0] || null;
         let me = null;
