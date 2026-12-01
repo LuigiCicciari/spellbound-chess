@@ -1,14 +1,16 @@
-// Spellbound Chess: submit-game (Supabase Edge Function)
+// Spellbound Chess: friend (Supabase Edge Function), v1.2.0
 //
-// Every rated game now comes through here. It replays the moves with the game's own rules and refuses a game
-// whose moves are illegal, whose move count doesn't match, or whose result doesn't fit the final position
-// (a claimed checkmate must really be checkmate, by the right side). Only then does it pass the game on to the
-// submit_game database function, using the server-only service key, so the database no longer accepts saves
-// straight from browsers.
+// Turn-based games against a friend, by link. Every action goes through here; the database functions
+// (supabase-update-v1.2.0.sql) can only be called with the server key. For a move, this function loads the game,
+// replays every move from the start with the game's own rules, checks the new move is legal and that it is the
+// player's turn, works out whether it ends the game (checkmate, stalemate, repetition…), and only then saves it.
 //
-// Deploy: Supabase dashboard → Edge Functions → Deploy a new function → Via Editor, name it  submit-game ,
-// paste this whole file, Deploy. Then in the function's Settings turn OFF "Enforce JWT verification"
-// (the game sends the public publishable key, which isn't a JWT; this function checks it itself).
+// Actions: peek {code} · create {color, rematch_of?} · join {code} · list · get {game_id}
+//          move {game_id, ply, uci} · resign {game_id} · draw {game_id, draw: offer|accept|decline}
+// Every action except peek sends p_player_id + p_secret (and p_handle/p_start_rating for create and join).
+//
+// Deploy: Supabase dashboard → Edge Functions → Deploy a new function → Via Editor, name it  friend ,
+// paste this whole file, Deploy. Then in its Settings turn OFF "Verify JWT" (the game checks its own key).
 
 const RULES_HOST: Record<string, any> = {};
 // ---- the game's chess rules (copied from rules.js) ----
@@ -376,7 +378,7 @@ const RULES_HOST: Record<string, any> = {};
 
 // ---- end of rules ----
 
-const { Game } = RULES_HOST.SBRules;
+const { Game, sqIndex } = RULES_HOST.SBRules;
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'apikey, content-type, authorization, x-client-info',
@@ -384,53 +386,14 @@ const cors = {
 };
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 
-// The publishable key the game uses; requests without it are turned away. (Set it as a secret if you rotate it.)
 const PUBLIC_KEY = Deno.env.get('SPELLBOUND_PUBLIC_KEY') || 'sb_publishable_zT-gV7iMkd6PRbAbU0WGGA_MJBMTk5K';
-const DECIDED = { checkmate: true, stalemate: true, threefold: true, fifty_move: true, insufficient: true } as Record<string, boolean>;
-const FIELDS = ['p_player_id', 'p_secret', 'p_handle', 'p_level', 'p_player_color', 'p_result', 'p_termination',
-  'p_ply_count', 'p_pgn', 'p_start_rating', 'p_clock', 'p_app_version'];
-const MAX_BODY = 16000;
+const UCI = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+const CODE = /^[A-Za-z0-9xyz]{8}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const toMove = (u: string) => ({ from: sqIndex(u.slice(0, 2)), to: sqIndex(u.slice(2, 4)), promotion: u[4] ? u[4].toUpperCase() : null });
 
-function check(b: any): string | null {
-  if (!b || typeof b.p_pgn !== 'string' || b.p_pgn.length > 10000) return 'missing moves';
-  if (b.p_player_color !== 'w' && b.p_player_color !== 'b') return 'bad colour';
-  const plies = Number(b.p_ply_count);
-  if (!Number.isInteger(plies) || plies < 1 || plies > 600) return 'bad move count';
-  const g = new Game();
-  const tokens = b.p_pgn.replace(/\{[^}]*\}/g, ' ').split(/\s+/)
-    .filter((t: string) => t && !/^\d+\.+$/.test(t) && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(t));
-  if (tokens.length !== plies) return 'move count does not match';
-  for (const raw of tokens) {
-    if (!g.move(raw.replace(/^\d+\.+/, ''))) return 'illegal move: ' + raw.slice(0, 12);
-  }
-  const st = g.status();                       // { over, result: '1-0' | '0-1' | '1/2-1/2', reason } or null
-  const term = String(b.p_termination || '');
-  if (DECIDED[term]) {
-    if (!st || st.reason !== term) return `the final position is not ${term.replace('_', ' ')}`;
-    const playerWon = (st.result === '1-0' && b.p_player_color === 'w') || (st.result === '0-1' && b.p_player_color === 'b');
-    const want = st.result === '1/2-1/2' ? 'D' : playerWon ? 'W' : 'L';
-    if (b.p_result !== want) return 'the result does not match the final position';
-  } else if (st) {
-    return 'the game was already over';        // resign / timeout / agreed draw can't come after the end
-  } else if (term === 'resign') {
-    if (b.p_result !== 'L') return 'only the player can resign';
-  } else if (term === 'draw_agreed') {
-    if (b.p_result !== 'D') return 'an agreed draw is a draw';
-  } else if (term === 'timeout') {
-    // only the player's clock can run out (the stones move in about a second): a loss, or a draw when the
-    // player was the side to move and the stones have nothing left to mate with
-    if (!b.p_clock) return 'no clock, no timeout';
-    const other = b.p_player_color === 'w' ? 'b' : 'w';
-    const drawOk = b.p_result === 'D' && g.turn === b.p_player_color && !g.canMate(other);
-    if (b.p_result !== 'L' && !drawOk) return 'that time-out result is not possible';
-  } else {
-    return 'unknown ending';
-  }
-  return null;
-}
+class Refused extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
 
-/* The server-only key Supabase gives every Edge Function: a new-style secret key if the project has one,
-   otherwise the legacy service_role key. */
 function serverKey(): string | null {
   try {
     const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}');
@@ -440,37 +403,88 @@ function serverKey(): string | null {
   return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || null;
 }
 
+/* Call a database function; returns its JSON, or throws Refused with the database's own message.
+   "too many" / "busy" answers become 429 so the game knows to try again later rather than give up. */
+async function rpc(name: string, args: Record<string, unknown>): Promise<any> {
+  const service = serverKey();
+  if (!service) throw new Refused(500, 'server key missing');
+  const headers: Record<string, string> = { apikey: service, 'Content-Type': 'application/json' };
+  if (service.startsWith('eyJ')) headers.Authorization = `Bearer ${service}`;
+  const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/rest/v1/rpc/${name}`, { method: 'POST', headers, body: JSON.stringify(args) });
+  const text = await res.text();
+  let data: any = null;
+  try { data = JSON.parse(text); } catch { /* not JSON */ }
+  if (!res.ok) {
+    const msg = (data && data.message) || 'the friend games service is unavailable right now';
+    throw new Refused(/too many|busy/i.test(msg) ? 429 : res.status >= 500 ? 503 : 400, msg);
+  }
+  return data;
+}
+
+/* Replay the saved moves; check the new one; return how the game stands after it (null = still going). */
+function checkMove(moves: string[], myColor: string, uci: string) {
+  const g = new Game();
+  for (const m of moves) if (!g.move(toMove(m))) throw new Refused(500, 'this game could not be replayed');
+  if (g.turn !== myColor) throw new Refused(400, 'it is not your turn');
+  if (g.status()) throw new Refused(400, 'this game is over');
+  if (!g.move(toMove(uci))) throw new Refused(400, 'that move is not legal');
+  return g.status();
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return reply(405, { message: 'POST only' });
   if ((req.headers.get('apikey') || '') !== PUBLIC_KEY) return reply(401, { message: 'unknown client' });
-  let body: any;
-  try {
-    const raw = await req.text();
-    if (raw.length > MAX_BODY) return reply(413, { message: 'Game not accepted: too long' });
-    body = JSON.parse(raw);
-  } catch { return reply(400, { message: 'bad request' }); }
-  const problem = check(body);
-  if (problem) return reply(400, { message: 'Game not accepted: ' + problem });
-  const clean: Record<string, unknown> = {};
-  for (const k of FIELDS) clean[k] = body[k] ?? null;   // only the fields submit_game takes
+  let b: any;
+  try { const raw = await req.text(); if (raw.length > 4000) return reply(413, { message: 'too long' }); b = JSON.parse(raw); }
+  catch { return reply(400, { message: 'bad request' }); }
+  if (!b || typeof b !== 'object') return reply(400, { message: 'bad request' });
 
-  const url = Deno.env.get('SUPABASE_URL')!;
-  const service = serverKey();
-  if (!service) return reply(500, { message: 'server key missing' });
-  // new-style secret keys (sb_secret_...) go in the apikey header only; legacy service_role keys are JWTs
-  const headers: Record<string, string> = { apikey: service, 'Content-Type': 'application/json' };
-  if (service.startsWith('eyJ')) headers.Authorization = `Bearer ${service}`;
-  // the same game sent twice within 15 min (a retry after a lost reply): answer with the saved result, don't save it again.
-  // (Short window, so two genuinely identical quick games far apart both count.)
+  const who = { p_player_id: b.p_player_id ?? null, p_secret: b.p_secret ?? null };
+  const named = { ...who, p_handle: typeof b.p_handle === 'string' ? b.p_handle : null, p_start_rating: Number(b.p_start_rating) || 800 };
+  const gameId = typeof b.game_id === 'string' && UUID.test(b.game_id) ? b.game_id : null;
+  const code = typeof b.code === 'string' && CODE.test(b.code) ? b.code : null;
   try {
-    const q = `${url}/rest/v1/games?select=rating_before,rating_after&player_id=eq.${encodeURIComponent(String(clean.p_player_id))}` +
-      `&pgn=eq.${encodeURIComponent(String(clean.p_pgn))}&termination=eq.${encodeURIComponent(String(clean.p_termination))}` +
-      `&created_at=gt.${encodeURIComponent(new Date(Date.now() - 15 * 60000).toISOString())}&limit=1`;
-    const dup = await fetch(q, { headers });
-    if (dup.ok) { const rows = await dup.json(); if (rows.length) return reply(200, { ...rows[0], duplicate: true }); }
-  } catch { /* no duplicate check: save normally */ }
-  const res = await fetch(`${url}/rest/v1/rpc/submit_game`, { method: 'POST', headers, body: JSON.stringify(clean) });
-  const text = await res.text();
-  return new Response(text, { status: res.status, headers: { ...cors, 'Content-Type': 'application/json' } });
+    if (b.action !== 'peek' && (typeof who.p_player_id !== 'string' || !UUID.test(who.p_player_id))) throw new Refused(400, 'pick a name first');
+    switch (b.action) {
+      case 'peek':
+        if (!code) throw new Refused(400, 'that challenge link is not valid');
+        return reply(200, await rpc('friend_peek', { p_code: code }));
+      case 'create': {
+        const color = ['w', 'b', 'r'].includes(b.color) ? b.color : 'r';
+        const rematch = typeof b.rematch_of === 'string' && UUID.test(b.rematch_of) ? b.rematch_of : null;
+        return reply(200, await rpc('friend_create', { ...named, p_color: color, p_rematch_of: rematch }));
+      }
+      case 'join':
+        if (!code) throw new Refused(400, 'that challenge link is not valid');
+        return reply(200, await rpc('friend_join', { ...named, p_code: code }));
+      case 'list':
+        return reply(200, await rpc('friend_list', who));
+      case 'get':
+        if (!gameId) throw new Refused(400, 'game not found');
+        return reply(200, await rpc('friend_get', { ...who, p_game_id: gameId }));
+      case 'resign':
+        if (!gameId) throw new Refused(400, 'game not found');
+        return reply(200, await rpc('friend_resign', { ...who, p_game_id: gameId }));
+      case 'draw':
+        if (!gameId || !['offer', 'accept', 'decline'].includes(b.draw)) throw new Refused(400, 'bad request');
+        return reply(200, await rpc('friend_draw', { ...who, p_game_id: gameId, p_action: b.draw }));
+      case 'move': {
+        const uci = typeof b.uci === 'string' ? b.uci.toLowerCase() : '';
+        if (!gameId || !UCI.test(uci) || !Number.isInteger(b.ply)) throw new Refused(400, 'bad move');
+        const g = await rpc('friend_get', { ...who, p_game_id: gameId });
+        if (g.status !== 'active') throw new Refused(400, 'this game is over');
+        if (!g.my_color) throw new Refused(400, 'game not found');
+        if (b.ply !== g.ply) throw new Refused(409, 'the game moved on; reload it');
+        const end = checkMove(g.moves || [], g.my_color, uci);
+        return reply(200, await rpc('friend_move', { ...who, p_game_id: gameId, p_ply: g.ply, p_uci: uci,
+          p_result: end ? end.result : null, p_termination: end ? end.reason : null }));
+      }
+      default:
+        throw new Refused(400, 'unknown action');
+    }
+  } catch (e) {
+    if (e instanceof Refused) return reply(e.status, { message: e.message });
+    return reply(503, { message: String((e as Error).message || e) });
+  }
 });

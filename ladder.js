@@ -250,6 +250,20 @@
       return { error: e.message || 'network error', transient: !(e.status && e.status < 500) };
     }
   }
+  /* ---------- play a friend (v1.2.0) ----------
+     Every action goes through the "friend" Edge Function. Returns the server's JSON, or { error, status, transient }:
+     transient = couldn't reach it, or busy (try again later); otherwise it was refused and stays refused. */
+  async function friendCall(body) {
+    if (!live()) return { error: 'friend games need the online leaderboard', transient: false };
+    try {
+      const r = await callFunction('friend', JSON.stringify(body));
+      if (r === NOT_DEPLOYED) return { error: 'friend games are not available yet', transient: true };
+      return r === null || r === undefined ? {} : r;
+    } catch (e) {
+      const st = e.status || 0;
+      return { error: e.message || 'network error', status: st, transient: !st || st >= 500 || st === 429 };
+    }
+  }
   const puzzleStart = (who, day) => puzzleCall({ action: 'start', day, p_player_id: who.player_id, p_secret: who.secret, p_handle: who.handle, p_start_rating: who.start });
   const puzzleFinish = (who, day, solved, moves, mistakes) => puzzleCall({ action: 'finish', day, solved, moves, mistakes, p_player_id: who.player_id, p_secret: who.secret });
   async function puzzleBoard(day, playerId) {
@@ -275,7 +289,7 @@
     } catch (e) { return { error: e.message || 'network error' }; }
   }
 
-  const api = { verify, compute, preview, board, levelBoard, save, rename, feedback, deletePlayer, puzzleStart, puzzleFinish, puzzleBoard, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
+  const api = { verify, compute, preview, board, levelBoard, save, rename, feedback, deletePlayer, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SBLadder = api;
 })(typeof window !== 'undefined' ? window : this);

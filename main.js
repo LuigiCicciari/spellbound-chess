@@ -53,12 +53,13 @@
   $('viewBtn').hidden = !R.is3D;
   document.body.classList.toggle('is3d', !!R.is3D);
   let watching = false;
+  let friend = null;   // v1.2.0: the friend game on the board { id, code, opp, ply, status, drawOffer, … }, else null
 
   /* ---------- engine (Web Worker, with a main-thread fallback) ---------- */
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.1.11');
+    worker = new Worker('engine.worker.js?v=1.2.0');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -163,7 +164,7 @@
      reminder, not a full blunder check. */
   const PVAL = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 100 };
   function dangerSquares() {
-    if (puzzle || rated() || !settings.danger || watching || !playerColor || phase === 'over' || phase === 'replay' || phase === 'review') return [];
+    if (puzzle || mode !== 'casual' || !settings.danger || watching || !playerColor || phase === 'over' || phase === 'replay' || phase === 'review') return [];
     const me = playerColor, them = me === 'w' ? 'b' : 'w', out = [], cheapest = new Array(64).fill(Infinity);
     for (let s = 0; s < 64; s++) {
       const p = game.board[s];
@@ -200,7 +201,7 @@
   let wakeLock = null, wakeBusy = false;
   async function syncWake() {
     const want = document.visibilityState === 'visible' &&
-      ((puzzle && !puzzle.over) || (!watching && ['player', 'engine', 'animating'].includes(phase) && game.sanHistory.length > 0));
+      ((puzzle && !puzzle.over) || (!watching && !(friend && phase === 'engine') && ['player', 'engine', 'animating'].includes(phase) && game.sanHistory.length > 0));
     if (wakeBusy || !navigator.wakeLock || want === !!wakeLock) return;
     wakeBusy = true;
     try {
@@ -213,10 +214,11 @@
 
   function updateModeChip() {
     const chip = $('modeChip'); if (!chip) return;
-    const kind = puzzle ? 'puzzle' : watching ? 'watching' : (mode === 'rated' ? 'rated' : 'casual');
-    chip.textContent = kind === 'puzzle' ? 'Puzzle' : kind === 'watching' ? 'Watching' : kind === 'rated' ? 'Rated' : 'Casual';
+    document.body.classList.toggle('friend-game', !!friend);   // v1.2.0: the computer-game settings step aside
+    const kind = puzzle ? 'puzzle' : watching ? 'watching' : friend ? 'friend' : (mode === 'rated' ? 'rated' : 'casual');
+    chip.textContent = kind === 'puzzle' ? 'Puzzle' : kind === 'watching' ? 'Watching' : kind === 'friend' ? `vs ${friend.opp}` : kind === 'rated' ? 'Rated' : 'Casual';
     chip.className = `mode-chip ${kind}`;
-    chip.title = kind === 'rated' ? 'This game counts on the leaderboard' : kind === 'casual' ? 'Practice game: undo, hints and danger warnings, not rated' : '';
+    chip.title = kind === 'friend' ? 'Friend game: moves are saved, play whenever you have time. Not rated.' : kind === 'rated' ? 'This game counts on the leaderboard' : kind === 'casual' ? 'Practice game: undo, hints and danger warnings, not rated' : '';
   }
 
   function updateButtons() {
@@ -227,12 +229,13 @@
     $('sfHintBtn').disabled = !casualTurn;
     const live = !watching && (phase === 'player' || phase === 'engine');
     $('drawBtn').disabled = !!puzzle || !live || game.sanHistory.length < 2;
-    $('resignBtn').disabled = !!puzzle || watching || !['player', 'engine', 'animating'].includes(phase) || game.sanHistory.length < 1;
+    $('resignBtn').disabled = !!puzzle || watching || !['player', 'engine', 'animating'].includes(phase) || (game.sanHistory.length < 1 && !(friend && friend.status === 'active'));
   }
 
   /* ---------- game flow ---------- */
   async function newGame() {
     endPuzzle();
+    friend = null; $('againBtn').textContent = 'Play again';
     if (Object.keys(pendAll()).length) flushPending(true);
     if (reviewState) endReview(false);
     reportToken++; $('reportOverlay').hidden = true;
@@ -310,14 +313,17 @@
     R.mark({ lastMove: null });
     const byPlayer = !watching && colorOf(played.piece) === playerColor;
     const danger = byPlayer && game.attacked(played.to, game.turn);
-    if (!watching) setStatus(`${byPlayer ? 'You play' : 'Stones play'} ${played.san}…`); // no stale "Hint · Your move" while pieces move
+    if (!watching) setStatus(`${byPlayer ? 'You play' : (friend ? friend.opp + ' plays' : 'Stones play')} ${played.san}…`); // no stale "Hint · Your move" while pieces move
     if (token === gameToken) await R.animateMove(played, { hesitate: danger, celebrate: true });
     if (token !== gameToken) return true;
     lastMove = { from: played.from, to: played.to };
     syncBoard(false);
     if (puzzle) { await puzzleAfterMove(played, byPlayer, token); updateButtons(); return true; }
-    if (!watching) { notePending(); if (game.sanHistory.length <= 2) updateMode(); if (game.sanHistory.length === 1) track('game-start-' + (rated() ? 'rated' : 'casual')); }
-    const moverName = colorOf(played.piece) === playerColor ? 'You' : 'Stones';
+    if (friend) {                                       // v1.2.0: your move is saved on the server before anything else happens
+      if (byPlayer && !(await friendSendMove(played, token))) return true;
+      if (token !== gameToken) return true;
+    } else if (!watching) { notePending(); if (game.sanHistory.length <= 2) updateMode(); if (game.sanHistory.length === 1) track('game-start-' + (rated() ? 'rated' : 'casual')); }
+    const moverName = colorOf(played.piece) === playerColor ? 'You' : (friend ? friend.opp : 'Stones');
     const st = game.status();
     if (st) { await endGame(st.result, st.reason); return true; }
     clockStart(game.turn);
@@ -327,7 +333,8 @@
     }
     if (game.inCheck()) { R.pulseCheck(); if (R.checkGuard) R.checkGuard(game.kingSquare(game.turn)); if (R.thunder) R.thunder(); }
     if (watching) { setStatus(`Watching · ${colorOf(played.piece) === 'w' ? 'Moonstone' : 'Obsidian'} played ${played.san}`); engineTurn(); }
-    else if (game.turn === playerColor) { phase = 'player'; setStatus(game.inCheck() ? 'Check! Your move' : `${moverName === 'Stones' ? 'Stones played ' + played.san + ' · ' : ''}Your move`, game.inCheck()); refreshMarks(); noteDanger(); }
+    else if (game.turn === playerColor) { phase = 'player'; setStatus(game.inCheck() ? 'Check! Your move' : `${moverName !== 'You' ? moverName + ' played ' + played.san + ' · ' : ''}Your move`, game.inCheck()); refreshMarks(); noteDanger(); }
+    else if (friend) { if (friend.server) friendSettle(friend.server); }
     else { engineTurn(); }
     updateButtons();
     return true;
@@ -340,7 +347,7 @@
       if (st && st.over && reason !== st.reason) { result = st.result; reason = st.reason; }
     }
     const wasRated = rated();                           // decided now: the mode switch can't change a finished game
-    if (!watching) track('game-end-' + (wasRated ? 'rated' : 'casual'));
+    if (friend) track('friend-finish'); else if (!watching) track('game-end-' + (wasRated ? 'rated' : 'casual'));
     const endToken = gameToken;                         // if a new game starts during the ending, the pending record saves this one
     phase = 'over'; selected = null; updateButtons(); clockStop(null, false);
     {
@@ -365,9 +372,10 @@
       setStatus('Draw');
       await R.bow([game.kingSquare('w'), game.kingSquare('b')]);
     } else if (reason === 'resign' && playerWon) {
-      setStatus('The stones resign');
+      setStatus(friend ? `${friend.opp} resigned` : 'The stones resign');
       if (R.surrender) await R.surrender(game.kingSquare(playerColor === 'w' ? 'b' : 'w'));
-    } else setStatus(reason === 'timeout' ? (playerWon ? 'The stones ran out of time' : 'You ran out of time') : (playerWon ? 'You win' : 'You resigned'));
+    } else if (friend) setStatus(playerWon ? 'You win' : reason === 'resign' ? 'You resigned' : 'Game over');
+    else setStatus(reason === 'timeout' ? (playerWon ? 'The stones ran out of time' : 'You ran out of time') : (playerWon ? 'You win' : 'You resigned'));
     if (endToken !== gameToken) return;
     if (watching) {
       const token = gameToken;
@@ -382,7 +390,8 @@
   }
 
   const REASONS = { checkmate: 'by checkmate', stalemate: 'by stalemate', threefold: 'by threefold repetition', fifty_move: 'by the 50-move rule',
-    insufficient: 'by insufficient material', resign: 'by resignation', draw_agreed: 'by agreement', timeout: 'on time' };
+    insufficient: 'by insufficient material', resign: 'by resignation', draw_agreed: 'by agreement', timeout: 'on time',
+    abandoned: '(no move for 14 days)', left: '(they deleted their data)' };
   const RESULT_DRAW_TIMEOUT = 'on time (the other side had no way to checkmate)';
 
   function myStats() {
@@ -397,6 +406,20 @@
     const why = reason === 'timeout' && res === 'D' ? RESULT_DRAW_TIMEOUT : (REASONS[reason] || '');
     $('resultTip').hidden = !(reason === 'stalemate' && material(playerColor) > material(playerColor === 'w' ? 'b' : 'w'));
     $('resultSub').textContent = `${res === 'W' ? 'You beat' : res === 'D' ? 'You drew with' : 'You lost to'} Level ${level} ${LEVELS[level].name} ${why} in ${Math.ceil(game.sanHistory.length / 2)} move${Math.ceil(game.sanHistory.length / 2) === 1 ? '' : 's'}.`;
+    $('againBtn').textContent = friend ? 'Rematch' : 'Play again';
+    if (friend) {                                       // v1.2.0: friend games aren't rated
+      const n = Math.ceil(game.sanHistory.length / 2);
+      $('resultSub').textContent = `${res === 'W' ? 'You beat' : res === 'D' ? 'You drew with' : 'You lost to'} ${friend.opp} ${why}${n ? ` in ${n} move${n === 1 ? '' : 's'}` : ''}.`;
+      $('resultDelta').className = 'result-delta neutral'; $('resultDelta').textContent = 'Friend game · not rated';
+      $('saveBtn').hidden = true; $('joinBtn').hidden = true; $('nextStep').hidden = true;
+      $('saveNote').textContent = friend.canRematch === false ? '' : `Rematch swaps colours. ${friend.opp} sees it in their games.`;
+      $('againBtn').hidden = friend.canRematch === false;
+      $('reportBtn').hidden = game.sanHistory.length < 2;
+      $('resultOverlay').hidden = false;
+      ($('againBtn').hidden ? $('replayBtn') : $('againBtn')).focus();
+      return;
+    }
+    $('againBtn').hidden = false;
     const me = myStats();
     const d = window.SBLadder.preview(me.rating, me.games, LEVELS[level].elo, res);
     const el = $('resultDelta');
@@ -698,6 +721,7 @@
 
   /* ---------- buttons ---------- */
   $('newBtn').onclick = async () => {
+    if (friend) { const f = friend; newGame(); if (f.status === 'active') toast(`Your game with ${f.opp} is saved. Find it under 👥 Play a friend.`, 4000); return; }
     if (puzzle) { if (await leavePuzzleOk()) newGame(); return; }
     if (watching) { newGame(); return; }
     if (['player', 'engine', 'animating', 'intro'].includes(phase) && game.sanHistory.length > 1) {
@@ -711,11 +735,13 @@
   };
   $('resignBtn').onclick = async () => {
     if (!['player', 'engine', 'animating'].includes(phase)) return;
+    if (friend) { friendResign(); return; }
     if (!(await confirmBox('Resign?', 'Your king will lay down his crown.'))) return;
     gameToken++;
     await endGame(playerColor === 'w' ? '0-1' : '1-0', 'resign');
   };
   $('drawBtn').onclick = async () => {
+    if (friend) { friendDraw(); return; }
     if (phase !== 'player') { toast('Offer a draw on your turn.'); return; }
     const engineColor = playerColor === 'w' ? 'b' : 'w';
     if (game.sanHistory.length < 40) { toast('The stones refuse: too early for peace (after move 20).'); return; }
@@ -732,6 +758,7 @@
   function startWatch() {
     track('watch');
     endPuzzle();
+    friend = null; mode = settings.mode;
     if (reviewState) endReview(false);
     reportToken++; $('reportOverlay').hidden = true;
     gameToken++;
@@ -751,6 +778,7 @@
     })();
   }
   $('watchBtn').onclick = async () => {
+    if (friend) { startWatch(); return; }
     if (puzzle) { if (await leavePuzzleOk()) startWatch(); return; }
     if (watching) { newGame(); return; }
     if (['player', 'engine', 'animating', 'intro'].includes(phase) && game.sanHistory.length > 1) {
@@ -768,7 +796,7 @@
   $('level').onchange = () => { settings.level = Number($('level').value); saveSettings(); if (phase === 'player' && game.sanHistory.length < 1) level = settings.level; toast('New level applies to your next game.'); };
   $('color').onchange = () => { settings.color = $('color').value; saveSettings(); toast('Applies to your next game.'); };
   $('saveBtn').onclick = saveGame;
-  $('againBtn').onclick = () => newGame();
+  $('againBtn').onclick = () => (friend ? friendRematch() : newGame());
   $('replayBtn').onclick = replayMoves;
   $('movesToggle').onclick = () => { const c = $('moveList').closest('.moves'); c.classList.toggle('expanded'); $('movesToggle').textContent = c.classList.contains('expanded') ? 'show less' : 'show all'; renderMoves(); };
 
@@ -1242,8 +1270,8 @@
   document.querySelectorAll('.tab').forEach((b) => { b.onclick = () => { document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b)); ladderTab = b.dataset.tab; renderLadder(); }; });
 
   /* ---------- hint ---------- */
-  function hintNode() { return !puzzle && book && game.sanHistory.length <= 10 ? book[game.sanHistory.join(' ')] : null; }
-  function updateHint() { $('hintBtn').hidden = !book; if (!$('hintPanel').hidden) renderHint(); }
+  function hintNode() { return !puzzle && !friend && book && game.sanHistory.length <= 10 ? book[game.sanHistory.join(' ')] : null; }
+  function updateHint() { $('hintBtn').hidden = !book || !!friend; if (!$('hintPanel').hidden) renderHint(); }
   function renderHint() {
     const panel = $('hintPanel'), node = hintNode();
     R.showArrow(-1);
@@ -1394,6 +1422,7 @@
   async function startPuzzle(day, e, practice) {
     track(practice ? 'puzzle-practice' : 'puzzle-start');
     endPuzzle();
+    if (friend) { friend = null; mode = settings.mode; }
     if (reviewState) endReview(false);
     reportToken++; $('reportOverlay').hidden = true;
     gameToken++;
@@ -1680,6 +1709,7 @@
     else if (!$('puzzleOverlay').hidden) $('puzzleOverlay').hidden = true;
     else if (!$('confirmOverlay').hidden) $('confirmNo').click();
     else if (!$('helpOverlay').hidden) $('helpClose').click();
+    else if (!$('friendOverlay').hidden) $('friendOverlay').hidden = true;
     else if (!$('reportOverlay').hidden) $('reportClose').click();
     else if (!$('reviewBar').hidden) endReview(true);
     else if (!$('promo').hidden && promoResolve) promoResolve(null);
@@ -1687,11 +1717,323 @@
     else if (selected !== null && phase === 'player') clearSelection();
   });
 
+  /* ---------- play a friend (v1.2.0) ----------
+     Turn-based games by link, like Words With Friends. Every move goes through the "friend" Edge Function, which
+     replays the game with these same rules before saving it. No clock: you move when you have time. A challenge link
+     lasts 7 days; a game with no move for 14 days goes to the player who was waiting. Not rated. While it's the
+     other player's turn the page checks for their move every 20 seconds, and again whenever you come back to it. */
+  const FRIEND_SEEN = 'spellbound.friendGames';           // this browser has friend games (only then do we ask the server)
+  let friendList = null, friendBusy = false, friendShareMsg = null;
+  const fcall = (action, extra) => window.SBLadder.friendCall(Object.assign({ action, p_player_id: profile.player_id, p_secret: profile.secret }, extra || {}));
+  const named = () => ({ p_handle: profile.handle, p_start_rating: profile.start || 800 });
+  const oppOf = (g) => (g.my_color === 'w' ? g.black : g.white) || 'your friend';
+  const friendLink = (code) => `${location.origin}${location.pathname}?g=${code}`;
+  const ago = (iso) => {
+    if (!iso) return '';
+    const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+    return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+  };
+  const friendErr = (r) => (r.transient ? "Couldn't reach the server. Check your connection and try again." : r.error.charAt(0).toUpperCase() + r.error.slice(1) + '.');
+
+  async function needName() {
+    if (profile.handle) return true;
+    toast('Friend games need a name, so your friend knows who you are. No sign-up.', 4000);
+    return askName();
+  }
+
+  /* the board */
+  async function openFriendGame(g) {
+    endPuzzle();
+    if (reviewState) endReview(false);
+    reportToken++; $('reportOverlay').hidden = true; $('friendOverlay').hidden = true;
+    gameToken++;
+    const token = gameToken;
+    $('resultOverlay').hidden = true; $('promo').hidden = true; $('hintPanel').hidden = true;
+    R.setThinking('w', false); R.setThinking('b', false); R.showArrow(-1); hideBanner();
+    watching = false; $('watchBtn').textContent = '▶ Watch';
+    const opp = oppOf(g);
+    friend = { id: g.id, code: g.code, opp, ply: 0, status: g.status, drawOffer: g.draw_offer, askedDraw: false, server: null,
+      canRematch: !!(g.white && g.black) && opp !== 'a player who left' };
+    mode = 'friend'; clock = null; showClocks(false); unrated = false; savedThisGame = true; gameGid = newGid();
+    playerColor = g.my_color || 'w'; gameOver = null; selected = null; lastMove = null; gameStart = Date.now(); phase = 'idle';
+    game = new Game();
+    const moves = g.moves || [];
+    const lastBy = moves.length % 2 === 1 ? 'w' : 'b';               // who played the last move
+    const replayLast = moves.length > 0 && lastBy !== playerColor;   // show the friend's latest move happen
+    const upto = replayLast ? moves.length - 1 : moves.length;
+    for (let i = 0; i < upto; i++) {
+      const p = game.move(fromUci(moves[i]));
+      if (!p) { toast("This game couldn't be loaded."); friend = null; newGame(); return; }
+      lastMove = { from: p.from, to: p.to };
+    }
+    friend.ply = upto;
+    $('friendDot').hidden = !(friendList || []).some((x) => x.my_turn && x.id !== g.id);
+    R.setOrientation(playerColor, game.board);
+    syncBoard(); updateMode();
+    if (replayLast) {
+      phase = 'engine'; updateButtons();
+      setStatus(`${opp}'s move…`);
+      await wait(700);
+      if (token !== gameToken) return;
+      await friendApply(g, token);
+    } else friendSettle(g);
+  }
+
+  // Plays the friend's new moves on the board, one by one, then shows where the game stands.
+  async function friendApply(g, token) {
+    while (friend && token === gameToken && friend.ply < (g.moves || []).length && phase !== 'over') {
+      const u = g.moves[friend.ply];
+      friend.ply += 1;
+      phase = 'engine';
+      if (!(await playMove(fromUci(u)))) { friendReload(); return; }
+    }
+    if (friend && token === gameToken) friendSettle(g);
+  }
+
+  function friendSettle(g) {
+    if (!friend || phase === 'over') return;
+    friend.status = g.status;
+    if (g.draw_offer !== 'theirs') friend.askedDraw = false;
+    friend.drawOffer = g.draw_offer;
+    if (g.status === 'over') {
+      if (!g.result) {                                    // a challenge nobody accepted
+        toast(g.termination === 'expired' ? 'That challenge expired before anyone accepted it.' : 'That challenge was cancelled.', 4000);
+        newGame(); return;
+      }
+      endGame(g.result, g.termination);
+      return;
+    }
+    if (g.status === 'waiting') { phase = 'engine'; setStatus('Waiting for your friend to accept the challenge'); updateButtons(); return; }
+    if (game.turn === playerColor) {
+      phase = 'player';
+      const last = game.moveHistory.length ? game.sanHistory[game.sanHistory.length - 1] : null;
+      setStatus(game.inCheck() ? 'Check! Your move' : `${last ? friend.opp + ' played ' + last + ' · ' : ''}Your move`, game.inCheck());
+      refreshMarks();
+      if (g.draw_offer === 'theirs') friendDrawAsk();
+    } else {
+      phase = 'engine';
+      setStatus(`Waiting for ${friend.opp}${g.draw_offer === 'mine' ? ' · you offered a draw' : ''}`);
+    }
+    updateButtons();
+  }
+
+  async function friendSendMove(played, token) {
+    phase = 'engine'; updateButtons(); setStatus('Sending your move…');
+    let r;
+    for (let i = 0; i < 3; i++) {
+      r = await fcall('move', { game_id: friend.id, ply: friend.ply, uci: toUci(played) });
+      if (!r.error || !r.transient || token !== gameToken) break;
+      await wait(1500 * (i + 1));
+    }
+    if (token !== gameToken || !friend) return false;
+    if (r.error) {
+      toast(r.transient ? "Your move couldn't be sent. Check your connection, then play it again." : `That move wasn't saved: ${r.error}.`, 5000);
+      friendReload();
+      return false;
+    }
+    if (friend.ply === 0) track('friend-move');
+    friend.ply = r.ply; friend.server = r;
+    return true;
+  }
+
+  async function friendReload() {
+    if (!friend) return;
+    const r = await fcall('get', { game_id: friend.id });
+    if (r.error) { toast(friendErr(r)); return; }
+    openFriendGame(r);
+  }
+
+  async function friendPoll() {
+    if (!friend || friendBusy || phase !== 'engine' || document.hidden) return;
+    friendBusy = true;
+    const token = gameToken, id = friend.id;
+    const r = await fcall('get', { game_id: id }).finally(() => { friendBusy = false; });
+    if (r.error || !friend || friend.id !== id || token !== gameToken || phase !== 'engine') return;
+    if ((r.moves || []).length > friend.ply) await friendApply(r, token);
+    else if (r.status !== friend.status || r.draw_offer !== friend.drawOffer) friendSettle(r);
+  }
+  setInterval(() => friendPoll(), 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { friendPoll(); refreshFriendDot(); } });
+
+  async function friendResign() {
+    const waiting = friend.status === 'waiting';
+    const ok = await confirmBox(waiting ? 'Cancel this challenge?' : 'Resign?', waiting ? 'The link stops working.' : `${friend.opp} wins the game.`);
+    if (!ok || !friend) return;
+    const r = await fcall('resign', { game_id: friend.id });
+    if (r.error) { toast(friendErr(r)); return; }
+    friendSettle(r);
+  }
+
+  async function friendDraw() {
+    if (friend.status !== 'active') return;
+    if (friend.drawOffer === 'theirs') { friend.askedDraw = false; friendDrawAsk(); return; }
+    if (friend.drawOffer === 'mine') { toast(`You've offered a draw. ${friend.opp} can accept it on their turn.`); return; }
+    if (!(await confirmBox('Offer a draw?', `${friend.opp} can accept, or play on.`))) return;
+    const r = await fcall('draw', { game_id: friend.id, draw: 'offer' });
+    if (r.error) { toast(friendErr(r)); return; }
+    if (r.draw_offer === 'mine') toast('Draw offered.');
+    friendSettle(r);
+  }
+
+  async function friendDrawAsk() {
+    if (!friend || friend.askedDraw) return;
+    friend.askedDraw = true;
+    const id = friend.id;
+    const yes = await confirmBox(`${friend.opp} offers a draw`, 'Accept and the game ends in a draw, or play on.', { yes: 'Accept draw', no: 'Play on' });
+    if (!friend || friend.id !== id || friend.status !== 'active') return;
+    const r = await fcall('draw', { game_id: id, draw: yes ? 'accept' : 'decline' });
+    if (r.error) { toast(friendErr(r)); return; }
+    friendSettle(r);
+  }
+
+  async function friendRematch() {
+    if (!friend) return;
+    const opp = friend.opp, r = await fcall('create', Object.assign({ rematch_of: friend.id }, named()));
+    if (r.error) { toast(friendErr(r)); return; }
+    track('friend-rematch');
+    await openFriendGame(r);
+    if (r.my_color === 'b') friendShare(r.code, `Rematch! You're White this time, ${opp}: your move in our Spellbound Chess game.`, 'Rematch started. Let them know:');
+  }
+
+  /* the "Play a friend" window: new challenge, share, your games */
+  async function openFriends() {
+    $('friendOverlay').hidden = false; $('friendError').textContent = '';
+    $('friendShare').hidden = true;
+    renderFriendList();
+    if (profile.handle && store.get(FRIEND_SEEN, false)) await refreshFriendDot();
+    else { friendList = friendList || []; renderFriendList(); }
+  }
+  $('friendBtn').onclick = () => { track('friend-open'); openFriends(); };
+  $('friendClose').onclick = () => { $('friendOverlay').hidden = true; };
+
+  $('friendCreate').onclick = async () => {
+    $('friendError').textContent = '';
+    if (!(await needName())) return;
+    const pick = document.querySelector('input[name=fcolor]:checked');
+    $('friendCreate').disabled = true;
+    const r = await fcall('create', Object.assign({ color: pick ? pick.value : 'r' }, named()));
+    $('friendCreate').disabled = false;
+    if (r.error) { $('friendError').textContent = friendErr(r); return; }
+    store.set(FRIEND_SEEN, true);
+    track('friend-challenge');
+    friendShare(r.code, `${profile.handle} challenges you to a game of Spellbound Chess! Tap the link to accept. Move whenever you have time.`, 'Send this link to your friend:');
+    refreshFriendDot();
+  };
+
+  function friendShare(code, msg, label) {
+    $('friendOverlay').hidden = false;
+    friendShareMsg = { text: msg, url: friendLink(code) };
+    $('friendShareLabel').textContent = label;
+    $('friendShareText').value = `${msg} ${friendShareMsg.url}`;
+    $('friendShareNote').textContent = '';
+    $('friendShareBtn').hidden = !navigator.share;
+    $('friendShare').hidden = false;
+    $('friendError').textContent = '';
+    renderFriendList();
+    ($('friendShareBtn').hidden ? $('friendCopyBtn') : $('friendShareBtn')).focus();
+  }
+  $('friendShareBtn').onclick = async () => {
+    if (!friendShareMsg) return;
+    try { await navigator.share({ title: 'Spellbound Chess', text: friendShareMsg.text, url: friendShareMsg.url }); track('friend-share'); $('friendShareNote').textContent = 'Sent!'; }
+    catch (e) { if (e && e.name !== 'AbortError') $('friendCopyBtn').click(); }
+  };
+  $('friendCopyBtn').onclick = async () => {
+    const t = $('friendShareText');
+    try { await navigator.clipboard.writeText(t.value); $('friendShareNote').textContent = 'Copied. Paste it into a text or chat.'; track('friend-share'); }
+    catch (e) { t.focus(); t.select(); $('friendShareNote').textContent = 'Press Ctrl+C (or ⌘C) to copy.'; }
+  };
+
+  async function refreshFriendDot() {
+    if (!profile.handle || !store.get(FRIEND_SEEN, false) || !window.SBLadder.isLiveConfigured()) return;
+    const r = await fcall('list');
+    if (!Array.isArray(r)) { if (!$('friendOverlay').hidden && r.error && !friendList) { $('friendList').innerHTML = `<div class="small">${esc(friendErr(r))}</div>`; } return; }
+    friendList = r;
+    $('friendDot').hidden = !r.some((g) => g.my_turn);
+    if (!$('friendOverlay').hidden) renderFriendList();
+  }
+  setInterval(() => { if (!document.hidden) refreshFriendDot(); }, 120000);
+
+  function renderFriendList() {
+    const box = $('friendList');
+    if (!friendList) { box.innerHTML = '<div class="small">Loading your games…</div>'; return; }
+    if (!friendList.length) { box.innerHTML = '<div class="small">No friend games yet. Create a link above and send it to someone.</div>'; return; }
+    box.innerHTML = friendList.map((g) => {
+      const opp = oppOf(g);
+      let line, btns;
+      if (g.status === 'waiting') {
+        line = `<span class="fg-name"><b>Waiting for a friend</b></span><span class="small">Challenge sent ${ago(g.created_at)}</span>`;
+        btns = `<button class="btn" data-act="share" data-id="${g.id}">Share link</button><button class="btn" data-act="cancel" data-id="${g.id}">Cancel</button>`;
+      } else if (g.status === 'active') {
+        line = `<span class="fg-name">vs <b>${esc(opp)}</b></span><span class="small">${g.my_turn ? 'Your move' : `${esc(opp)}'s move`}${g.draw_offer === 'theirs' ? ' · draw offered' : ''} · ${ago(g.last_move_at || g.created_at)}</span>`;
+        btns = g.my_turn ? `<button class="btn primary" data-act="open" data-id="${g.id}">Play</button>`
+          : `<button class="btn" data-act="open" data-id="${g.id}">Open</button><button class="btn" data-act="nudge" data-id="${g.id}">Nudge</button>`;
+      } else {
+        const won = (g.result === '1-0' && g.my_color === 'w') || (g.result === '0-1' && g.my_color === 'b');
+        const res = g.result === '1/2-1/2' ? 'Draw' : won ? 'You won' : 'You lost';
+        line = `<span class="fg-name">vs <b>${esc(opp)}</b></span><span class="small">${res} ${REASONS[g.termination] || ''} · ${ago(g.ended_at)}</span>`;
+        btns = `<button class="btn" data-act="open" data-id="${g.id}">View</button>`;
+      }
+      return `<div class="fg-row${g.my_turn ? ' my-turn' : ''}"><span class="fg-who">${line}</span><span class="fg-btns">${btns}</span></div>`;
+    }).join('');
+  }
+  $('friendList').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button[data-act]'); if (!b) return;
+    const g = (friendList || []).find((x) => x.id === b.dataset.id); if (!g) return;
+    const act = b.dataset.act;
+    if (act === 'share') friendShare(g.code, `${profile.handle} challenges you to a game of Spellbound Chess! Tap the link to accept. Move whenever you have time.`, 'Send this link to your friend:');
+    else if (act === 'nudge') { track('friend-nudge'); friendShare(g.code, `Your move in our Spellbound Chess game, ${oppOf(g)}!`, `Nudge ${oppOf(g)}:`); }
+    else if (act === 'cancel') {
+      if (!(await confirmBox('Cancel this challenge?', 'The link stops working.'))) return;
+      const r = await fcall('resign', { game_id: g.id });
+      if (r.error) { $('friendError').textContent = friendErr(r); return; }
+      if (friend && friend.id === g.id) newGame();
+      refreshFriendDot();
+    } else if (act === 'open') {
+      b.disabled = true;
+      const r = await fcall('get', { game_id: g.id });
+      b.disabled = false;
+      if (r.error) { $('friendError').textContent = friendErr(r); return; }
+      openFriendGame(r);
+    }
+  });
+
+  /* opening a challenge link: ?g=CODE */
+  async function handleFriendLink() {
+    const m = /[?&]g=([A-Za-z0-9]{8})\b/.exec(location.search);
+    if (!m) return;
+    const code = m[1];
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    if (!window.SBLadder.isLiveConfigured()) return;
+    if (profile.handle && store.get(FRIEND_SEEN, false)) {          // one of my own games? open it
+      const r = await fcall('list');
+      const mine = Array.isArray(r) && r.find((g) => g.code === code);
+      if (mine) {
+        if (mine.status === 'waiting') { friendShare(code, `${profile.handle} challenges you to a game of Spellbound Chess! Tap the link to accept. Move whenever you have time.`, "Nobody has accepted yet. Send the link again:"); return; }
+        const full = await fcall('get', { game_id: mine.id });
+        if (!full.error) openFriendGame(full);
+        return;
+      }
+    }
+    const p = await window.SBLadder.friendCall({ action: 'peek', code });
+    if (p.error) { toast(friendErr(p), 5000); return; }
+    if (p.status !== 'waiting') { toast(p.termination === 'expired' ? 'That challenge expired. Ask your friend for a new link.' : p.status === 'active' ? 'That game already has two players.' : 'That challenge is no longer open.', 5000); return; }
+    const from = p.from || 'A friend', side = p.their_color === 'w' ? 'Black' : 'White';
+    const yes = await confirmBox(`${from} challenges you`, `You'd play ${side}. Moves are saved, so you can each play whenever you have time. Friend games aren't rated.`, { yes: 'Accept', no: 'Not now' });
+    if (!yes) return;
+    if (!(await needName())) return;
+    const r = await fcall('join', Object.assign({ code }, named()));
+    if (r.error) { toast(friendErr(r), 5000); return; }
+    store.set(FRIEND_SEEN, true);
+    track('friend-join');
+    openFriendGame(r);
+    refreshFriendDot();
+  }
+
   /* Test hook: start from a given position (used for automated checks; doesn't affect normal play). */
   window.__spellbound = {
     setClock(ms) { if (clock) { clock.w = ms; clock.b = ms; } },
     loadFen(fen, color, pad) {
-      gameToken++; $('resultOverlay').hidden = true;
+      gameToken++; $('resultOverlay').hidden = true; friend = null;
       game = new Game(fen); playerColor = color || game.turn; lastMove = null; gameOver = null; savedThisGame = false; gameGid = newGid();
       if (pad) for (let i = 0; i < pad; i++) game.sanHistory.push('…');   // tests: pretend the game is already this many plies old
       level = Number($('level').value);
@@ -1708,7 +2050,7 @@
      asks the site which version is live. If it's newer, a bar offers a reload, but only between games, never mid-move. */
   const myVersion = (window.SB_CONFIG && window.SB_CONFIG.appVersion) || '';
   let newerVersion = null, updateDismissed = false, lastCheck = 0;
-  const midGame = () => (puzzle && !puzzle.over) || (!watching && ['player', 'engine', 'animating', 'intro'].includes(phase) && game.sanHistory.length > 0);
+  const midGame = () => (puzzle && !puzzle.over) || (!watching && !friend && ['player', 'engine', 'animating', 'intro'].includes(phase) && game.sanHistory.length > 0);
   function offerUpdate() {
     if (!newerVersion || updateDismissed || midGame()) return;
     $('updateBar').hidden = false;
@@ -1731,4 +2073,6 @@
   if (!settings.seenHelp) showHelp(false);
   refreshLadder().then(() => flushPending(false));
   newGame();
+  handleFriendLink();
+  refreshFriendDot();
 })();
