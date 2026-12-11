@@ -59,7 +59,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.2.0');
+    worker = new Worker('engine.worker.js?v=1.2.1');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -222,6 +222,7 @@
   }
 
   function updateButtons() {
+    friendNudgeRow();
     syncWake();
     updateModeChip();
     const casualTurn = mode === 'casual' && !watching && phase === 'player' && !puzzle;
@@ -347,7 +348,7 @@
       if (st && st.over && reason !== st.reason) { result = st.result; reason = st.reason; }
     }
     const wasRated = rated();                           // decided now: the mode switch can't change a finished game
-    if (friend) track('friend-finish'); else if (!watching) track('game-end-' + (wasRated ? 'rated' : 'casual'));
+    if (friend) { if (friend.status === 'active' || friend.endedLive) track('friend-finish'); } else if (!watching) track('game-end-' + (wasRated ? 'rated' : 'casual'));
     const endToken = gameToken;                         // if a new game starts during the ending, the pending record saves this one
     phase = 'over'; selected = null; updateButtons(); clockStop(null, false);
     {
@@ -980,10 +981,10 @@
     const counts = { blunder: 0, mistake: 0, inaccuracy: 0 }; mine.forEach((m) => { const k = kind(m.drop); if (k) counts[k]++; });
     const res = gameOver ? gameOver.res : '';
     const op = openingOf(final.sanHistory);
-    $('reportSub').textContent = `${res === 'W' ? 'Victory' : res === 'D' ? 'Draw' : 'Defeat'} against Level ${level} ${LEVELS[level].name} · ${Math.ceil(n / 2)} moves · ${mode === 'rated' ? 'Rated' : 'Casual'} game${op ? ' · ' + op : ''}`;
+    $('reportSub').textContent = `${res === 'W' ? 'Victory' : res === 'D' ? 'Draw' : 'Defeat'} against ${friend ? friend.opp : `Level ${level} ${LEVELS[level].name}`} · ${Math.ceil(n / 2)} moves · ${friend ? 'Friend' : mode === 'rated' ? 'Rated' : 'Casual'} game${op ? ' · ' + op : ''}`;
     const stat = (v, label) => `<div class="stat"><b>${v === null ? '…' : v}</b><span>${label}</span></div>`;
-    $('reportStats').innerHTML = stat(avg(mine) === null ? null : avg(mine) + '%', 'Your accuracy') + stat(avg(theirs) === null ? null : avg(theirs) + '%', "The stones' accuracy")
-      + stat(`${caps(playerColor)} · ${caps(them)}`, 'Captures (you · stones)') + stat(report.done ? `${counts.blunder} · ${counts.mistake} · ${counts.inaccuracy}` : null, 'Blunders · mistakes · inaccuracies');
+    $('reportStats').innerHTML = stat(avg(mine) === null ? null : avg(mine) + '%', 'Your accuracy') + stat(avg(theirs) === null ? null : avg(theirs) + '%', friend ? `${friend.opp}'s accuracy` : "The stones' accuracy")
+      + stat(`${caps(playerColor)} · ${caps(them)}`, `Captures (you · ${friend ? friend.opp : 'stones'})`) + stat(report.done ? `${counts.blunder} · ${counts.mistake} · ${counts.inaccuracy}` : null, 'Blunders · mistakes · inaccuracies');
     // turning points: your three costliest moves; best moment: your biggest gain
     const worst = mine.filter((m) => kind(m.drop)).sort((a, b) => b.drop - a.drop).slice(0, 3).sort((a, b) => a.i - b.i);
     // ★ Best move: one of yours that matched Stockfish's first choice where it mattered most: right after the stones
@@ -1081,7 +1082,7 @@
     }
   }
   function reportPgn() {
-    const final = finalGame(), me = 'You', bot = `Level ${level} ${LEVELS[level].name} (${LEVELS[level].elo})`;
+    const final = finalGame(), me = friend && profile.handle ? profile.handle : 'You', bot = friend ? friend.opp : `Level ${level} ${LEVELS[level].name} (${LEVELS[level].elo})`;
     const result = gameOver ? gameOver.result : '*';
     return `[Event "Spellbound Chess"]\n[Site "https://luigicicciari.github.io/spellbound-chess/"]\n[Date "${new Date(gameStart).toISOString().slice(0, 10).replace(/-/g, '.')}"]\n`
       + `[White "${playerColor === 'w' ? me : bot}"]\n[Black "${playerColor === 'b' ? me : bot}"]\n[Result "${result}"]\n`
@@ -1106,12 +1107,16 @@
     if (BLOCK.some((w) => low.includes(w))) return 'Please pick a different name.';
     return '';
   }
-  function askName() {
+  function askName(simple) {
     return new Promise((resolve) => {
       $('nameInput').value = profile.handle || ''; $('nameError').textContent = ''; $('nameOverlay').hidden = false; $('nameInput').focus();
+      // v1.2.1: a friend game asks only for a name: no rating question, recovery code or delete
+      $('nameTitle').textContent = simple ? simple.title : 'Your leaderboard name';
+      $('nameHelp').textContent = simple ? simple.text : '3–16 letters, numbers or _. This is what other players see.';
+      document.querySelectorAll('#nameOverlay details.recovery').forEach((d) => { d.hidden = !!simple; });
       const hasGames = !!(ladderData && ladderData.me);
       $('recoveryCode').value = `${profile.player_id}.${profile.secret}`; $('recoveryInput').value = ''; $('recoveryNote').textContent = '';
-      $('startChoice').hidden = hasGames || !!profile.start;
+      $('startChoice').hidden = !!simple || hasGames || !!profile.start;
       document.querySelectorAll('input[name=start]').forEach((r) => { r.checked = Number(r.value) === (profile.start || 800); });
       $('nameForm').onsubmit = (ev) => {
         ev.preventDefault();
@@ -1124,7 +1129,7 @@
         if (!profile.handle) track('name-picked');
         profile.handle = n;
         if (!$('startChoice').hidden) { const pick = document.querySelector('input[name=start]:checked'); profile.start = pick ? Number(pick.value) : 800; }
-        if (!profile.start) profile.start = 1200; // players from before v0.4 started at 1200
+        if (!profile.start) profile.start = simple ? 800 : 1200; // players from before v0.4 started at 1200
         store.set('spellbound.profile', profile);
         $('nameOverlay').hidden = true; renderRating();
         resolve(true);
@@ -1735,10 +1740,22 @@
   };
   const friendErr = (r) => (r.transient ? "Couldn't reach the server. Check your connection and try again." : r.error.charAt(0).toUpperCase() + r.error.slice(1) + '.');
 
-  async function needName() {
+  async function needName(from) {
     if (profile.handle) return true;
-    toast('Friend games need a name, so your friend knows who you are. No sign-up.', 4000);
-    return askName();
+    return askName({ title: from ? `Your name for ${from}` : 'Your name for your friend',
+      text: `So ${from || 'your friend'} knows who's playing. 3–16 letters, numbers or _. No sign-up.` });
+  }
+
+  // v1.2.1: opening a friend game from the list asks before dropping a game or puzzle in progress, as New game does
+  async function leaveCurrentOk() {
+    if (friend || watching) return true;
+    if (puzzle) return leavePuzzleOk();
+    if (['player', 'engine', 'animating', 'intro'].includes(phase) && game.sanHistory.length > 1) {
+      if (!(await confirmBox('Abandon this game?', rated() && profile.handle ? 'It counts as a loss on the leaderboard.' : 'It counts as a resignation.'))) return false;
+      gameToken++;
+      await endGame(playerColor === 'w' ? '0-1' : '1-0', 'resign');
+    }
+    return true;
   }
 
   /* the board */
@@ -1752,7 +1769,7 @@
     R.setThinking('w', false); R.setThinking('b', false); R.showArrow(-1); hideBanner();
     watching = false; $('watchBtn').textContent = '▶ Watch';
     const opp = oppOf(g);
-    friend = { id: g.id, code: g.code, opp, ply: 0, status: g.status, drawOffer: g.draw_offer, askedDraw: false, server: null,
+    friend = { id: g.id, code: g.code, opp, ply: 0, status: g.status, drawOffer: g.draw_offer, askedDraw: false, server: null, sending: false, polls: 0,
       canRematch: !!(g.white && g.black) && opp !== 'a player who left' };
     mode = 'friend'; clock = null; showClocks(false); unrated = false; savedThisGame = true; gameGid = newGid();
     playerColor = g.my_color || 'w'; gameOver = null; selected = null; lastMove = null; gameStart = Date.now(); phase = 'idle';
@@ -1771,7 +1788,7 @@
     R.setOrientation(playerColor, game.board);
     syncBoard(); updateMode();
     if (replayLast) {
-      phase = 'engine'; updateButtons();
+      phase = 'animating'; updateButtons();
       setStatus(`${opp}'s move…`);
       await wait(700);
       if (token !== gameToken) return;
@@ -1792,12 +1809,13 @@
 
   function friendSettle(g) {
     if (!friend || phase === 'over') return;
+    friend.endedLive = friend.status === 'active' && g.status === 'over';
     friend.status = g.status;
     if (g.draw_offer !== 'theirs') friend.askedDraw = false;
     friend.drawOffer = g.draw_offer;
     if (g.status === 'over') {
       if (!g.result) {                                    // a challenge nobody accepted
-        toast(g.termination === 'expired' ? 'That challenge expired before anyone accepted it.' : 'That challenge was cancelled.', 4000);
+        toast(g.termination === 'expired' ? (g.white && g.black ? 'That game expired: no moves were played in 14 days.' : 'That challenge expired before anyone accepted it.') : 'That challenge was cancelled.', 4000);
         newGame(); return;
       }
       endGame(g.result, g.termination);
@@ -1816,15 +1834,35 @@
     }
     updateButtons();
   }
+  // v1.2.1: after your move, one tap tells your friend (there are no notifications yet)
+  function friendNudgeRow() {
+    const show = !!friend && friend.status === 'active' && phase === 'engine';
+    $('friendRow').hidden = !show;
+    if (show) $('friendNudgeBtn').textContent = `📣 Tell ${friend.opp} it's their move`;
+  }
+  $('friendNudgeBtn').onclick = () => {
+    if (!friend) return;
+    track('friend-nudge');
+    friendShare(friend.code, `Your move in our Spellbound Chess game, ${friend.opp}!`, `Tell ${friend.opp}:`);
+  };
 
   async function friendSendMove(played, token) {
     phase = 'engine'; updateButtons(); setStatus('Sending your move…');
+    const f = friend, uci = toUci(played), ply = f.ply;
+    f.sending = true;                                   // v1.2.1: no checks for their move while ours is on its way
     let r;
-    for (let i = 0; i < 3; i++) {
-      r = await fcall('move', { game_id: friend.id, ply: friend.ply, uci: toUci(played) });
-      if (!r.error || !r.transient || token !== gameToken) break;
-      await wait(1500 * (i + 1));
-    }
+    try {
+      for (let i = 0; i < 3; i++) {
+        r = await fcall('move', { game_id: f.id, ply, uci });
+        if (!r.error || !r.transient || token !== gameToken) break;
+        await wait(1500 * (i + 1));
+      }
+      // v1.2.1: saved, but the answer got lost (weak signal, double tap): the game shows our move, so it counts
+      if (r.error && /moved on/.test(r.error)) {
+        const g = await fcall('get', { game_id: f.id });
+        if (!g.error && (g.moves || [])[ply] === uci) r = g;
+      }
+    } finally { f.sending = false; }
     if (token !== gameToken || !friend) return false;
     if (r.error) {
       toast(r.transient ? "Your move couldn't be sent. Check your connection, then play it again." : `That move wasn't saved: ${r.error}.`, 5000);
@@ -1843,17 +1881,21 @@
     openFriendGame(r);
   }
 
-  async function friendPoll() {
-    if (!friend || friendBusy || phase !== 'engine' || document.hidden) return;
+  async function friendPoll(force) {
+    if (!friend || friendBusy || friend.sending || document.hidden || friend.status === 'over') return;
+    if (phase === 'player') {                           // v1.2.1: on your turn, look every minute for a resign or draw offer
+      friend.polls += 1;
+      if (!force && friend.polls % 3) return;
+    } else if (phase !== 'engine') return;
     friendBusy = true;
     const token = gameToken, id = friend.id;
     const r = await fcall('get', { game_id: id }).finally(() => { friendBusy = false; });
-    if (r.error || !friend || friend.id !== id || token !== gameToken || phase !== 'engine') return;
+    if (r.error || !friend || friend.id !== id || token !== gameToken || friend.sending || !['engine', 'player'].includes(phase)) return;
     if ((r.moves || []).length > friend.ply) await friendApply(r, token);
     else if (r.status !== friend.status || r.draw_offer !== friend.drawOffer) friendSettle(r);
   }
   setInterval(() => friendPoll(), 20000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { friendPoll(); refreshFriendDot(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { friendPoll(true); refreshFriendDot(); } });
 
   async function friendResign() {
     const waiting = friend.status === 'waiting';
@@ -1886,13 +1928,17 @@
     friendSettle(r);
   }
 
+  let rematchBusy = false;
   async function friendRematch() {
-    if (!friend) return;
+    if (!friend || rematchBusy) return;
+    rematchBusy = true; $('againBtn').disabled = true;
     const opp = friend.opp, r = await fcall('create', Object.assign({ rematch_of: friend.id }, named()));
+    rematchBusy = false; $('againBtn').disabled = false;
     if (r.error) { toast(friendErr(r)); return; }
     track('friend-rematch');
     await openFriendGame(r);
-    if (r.my_color === 'b') friendShare(r.code, `Rematch! You're White this time, ${opp}: your move in our Spellbound Chess game.`, 'Rematch started. Let them know:');
+    friendShare(r.code, r.my_color === 'b' ? `Rematch! You're White this time, ${opp}: your move in our Spellbound Chess game.`
+      : `Rematch! I'm White this time, ${opp}. Watch for my first move in our Spellbound Chess game.`, 'Rematch started. Let them know:');
   }
 
   /* the "Play a friend" window: new challenge, share, your games */
@@ -1969,9 +2015,9 @@
           : `<button class="btn" data-act="open" data-id="${g.id}">Open</button><button class="btn" data-act="nudge" data-id="${g.id}">Nudge</button>`;
       } else {
         const won = (g.result === '1-0' && g.my_color === 'w') || (g.result === '0-1' && g.my_color === 'b');
-        const res = g.result === '1/2-1/2' ? 'Draw' : won ? 'You won' : 'You lost';
-        line = `<span class="fg-name">vs <b>${esc(opp)}</b></span><span class="small">${res} ${REASONS[g.termination] || ''} · ${ago(g.ended_at)}</span>`;
-        btns = `<button class="btn" data-act="open" data-id="${g.id}">View</button>`;
+        const res = !g.result ? (g.termination === 'cancelled' ? 'Cancelled' : 'Expired, no moves played') : g.result === '1/2-1/2' ? 'Draw' : won ? 'You won' : 'You lost';
+        line = `<span class="fg-name">vs <b>${esc(opp)}</b></span><span class="small">${res} ${g.result ? REASONS[g.termination] || '' : ''} · ${ago(g.ended_at)}</span>`;
+        btns = g.result ? `<button class="btn" data-act="open" data-id="${g.id}">View</button>` : '';
       }
       return `<div class="fg-row${g.my_turn ? ' my-turn' : ''}"><span class="fg-who">${line}</span><span class="fg-btns">${btns}</span></div>`;
     }).join('');
@@ -1989,6 +2035,7 @@
       if (friend && friend.id === g.id) newGame();
       refreshFriendDot();
     } else if (act === 'open') {
+      if (!(friend && friend.id === g.id) && !(await leaveCurrentOk())) return;
       b.disabled = true;
       const r = await fcall('get', { game_id: g.id });
       b.disabled = false;
@@ -2020,7 +2067,7 @@
     const from = p.from || 'A friend', side = p.their_color === 'w' ? 'Black' : 'White';
     const yes = await confirmBox(`${from} challenges you`, `You'd play ${side}. Moves are saved, so you can each play whenever you have time. Friend games aren't rated.`, { yes: 'Accept', no: 'Not now' });
     if (!yes) return;
-    if (!(await needName())) return;
+    if (!(await needName(from))) return;
     const r = await fcall('join', Object.assign({ code }, named()));
     if (r.error) { toast(friendErr(r), 5000); return; }
     store.set(FRIEND_SEEN, true);
@@ -2070,7 +2117,7 @@
   setInterval(checkVersion, 10 * 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
   if (!R.is3D && flatWhy) setTimeout(() => toast(`Showing the flat board: ${flatWhy}.`, 7000), 1200); // says why, so it can be fixed
-  if (!settings.seenHelp) showHelp(false);
+  if (!settings.seenHelp && !/[?&]g=/.test(location.search)) showHelp(false);   // v1.2.1: a challenge link goes straight to the challenge
   refreshLadder().then(() => flushPending(false));
   newGame();
   handleFriendLink();

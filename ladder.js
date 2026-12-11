@@ -101,7 +101,12 @@
     const key = c.supabaseAnonKey.trim();
     const headers = { apikey: key, 'Content-Type': 'application/json' };
     if (key.startsWith('eyJ')) headers.Authorization = `Bearer ${key}`;
-    const res = await fetch(`${c.supabaseUrl.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')}/functions/v1/${name}`, { method: 'POST', headers, body });
+    // v1.2.1: give up after 15 s (a weak phone signal can leave a request hanging forever); counted as a network error
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 15000) : null;
+    let res;
+    try { res = await fetch(`${c.supabaseUrl.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')}/functions/v1/${name}`, { method: 'POST', headers, body, signal: ctl ? ctl.signal : undefined }); }
+    finally { if (timer) clearTimeout(timer); }
     if (res.status === 404) return NOT_DEPLOYED;
     if (!res.ok) {
       let msg = `Supabase ${res.status}`;

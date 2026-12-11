@@ -463,3 +463,5 @@ a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items
   .top h1 { letter-spacing: 0; }
 }
 body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, body.friend-game .controls label:has(#clockSel) { display: none; }
+.friend-row { margin-bottom: 10px; }
+.friend-row .btn { width: 100%; }
