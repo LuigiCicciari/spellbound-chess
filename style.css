@@ -472,7 +472,7 @@ body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, 
 .today-row .tc { display: flex; flex-direction: column; gap: 2px; }
 .today-row b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .today-row span { font-size: 10px; letter-spacing: .08em; color: var(--text-2); }
-.today-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.today-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
 .today-foot .small { min-width: 0; }
 .today-btns { display: flex; align-items: center; gap: 6px; flex: none; }
 .today-btns .btn { padding: 4px 9px; font-size: 12px; }
@@ -480,3 +480,27 @@ body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, 
 .ember-ico { display: inline-block; width: .62em; height: .62em; border-radius: 50% 50% 46% 54%; vertical-align: .08em;
   background: radial-gradient(circle at 38% 35%, #FFE29A 0 14%, #F59E2B 38%, #B6401A 72%, #4A1A0C 100%);
   box-shadow: 0 0 6px 1px rgba(245, 140, 40, .55); }
+
+/* v1.4.0: quests and badges */
+.today-mid { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.today-mid .btn { padding: 4px 9px; font-size: 12px; flex: none; }
+.today-quests { font-size: 13px; text-align: left; }
+.today-quests.all-done { color: #E8C66A; }
+.dialog.quests { text-align: left; width: min(520px, 94vw); }
+.dialog.quests .result-title { text-align: left; }
+.quest-list { list-style: none; margin: 10px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.quest-list li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+.quest-list li.done { border-color: rgba(232,198,106,.6); }
+.quest-list .qk { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex: none; color: #1a1a1a; }
+.quest-list li.done .qk { background: #E8C66A; border-color: #E8C66A; }
+.quest-list .qt { flex: 1; min-width: 0; }
+.quest-list .qn { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.quest-list li.done .qn { color: #E8C66A; }
+.badge-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; max-height: 38vh; overflow-y: auto; }
+.badge { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 6px; border: 1px solid var(--line); border-radius: 8px; text-align: center; opacity: .45; }
+.badge.got { opacity: 1; border-color: rgba(232,198,106,.6); }
+.badge .bi { font-size: 22px; filter: grayscale(1); }
+.badge.got .bi { filter: none; }
+.badge b { font-size: 12px; }
+.badge .small { font-size: 11px; }
+.reward-notes { white-space: pre-line; margin-top: 4px; font-size: 13px; }

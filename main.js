@@ -59,7 +59,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.3.2');
+    worker = new Worker('engine.worker.js?v=1.4.0');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -313,6 +313,7 @@
     phase = 'animating'; selected = null; updateButtons(); R.showArrow(-1);
     R.mark({ lastMove: null });
     const byPlayer = !watching && colorOf(played.piece) === playerColor;
+    if (byPlayer) moveQuests(played);                  // v1.4.0: quests count your captures, checks, castling, promotions
     const danger = byPlayer && game.attacked(played.to, game.turn);
     if (!watching) setStatus(`${byPlayer ? 'You play' : (friend ? friend.opp + ' plays' : 'Stones play')} ${played.san}…`); // no stale "Hint · Your move" while pieces move
     if (token === gameToken) await R.animateMove(played, { hesitate: danger, celebrate: true });
@@ -365,7 +366,12 @@
     const draw = result === '1/2-1/2';
     gameOver = { result, reason, res: draw ? 'D' : playerWon ? 'W' : 'L' };
     lastReward = null;                                  // v1.3.0: runes and streak for a game that really finished here
-    if (!watching && !puzzle && (!friend || friend.status === 'active' || friend.endedLive)) lastReward = award(gameRunes(gameOver.res, game.sanHistory.length), 'game');
+    if (!watching && !puzzle && (!friend || friend.status === 'active' || friend.endedLive)) {
+      lastReward = award(gameRunes(gameOver.res, game.sanHistory.length), 'game');
+      rewardNotes = lastReward.notes = [];              // v1.4.0: quests and badges this game completed
+      gameQuests(gameOver.res, reason, game.sanHistory.length);
+      rewardNotes = null;
+    }
     if (reason === 'checkmate') {
       const loser = result === '1-0' ? 'b' : 'w';
       setStatus('Checkmate');
@@ -1588,6 +1594,9 @@
       store.set(PUZZLE_RUN, null);
       updatePuzzleDot();
       p.reward = award(solved ? (p.mistakes === 0 ? 30 : 20) : 5, 'puzzle');   // v1.3.0
+      rewardNotes = p.reward.notes = [];                // v1.4.0
+      if (solved) { questEvent('puzzle'); earnBadge('puzzle'); if (p.mistakes === 0) earnBadge('clean'); }
+      rewardNotes = null;
     }
     if (puzzle !== p) return;
     puzzleBoardCache = null;
@@ -1733,6 +1742,7 @@
     else if (!$('confirmOverlay').hidden) $('confirmNo').click();
     else if (!$('helpOverlay').hidden) $('helpClose').click();
     else if (!$('friendOverlay').hidden) $('friendOverlay').hidden = true;
+    else if (!$('questOverlay').hidden) $('questOverlay').hidden = true;
     else if (!$('reportOverlay').hidden) $('reportClose').click();
     else if (!$('reviewBar').hidden) endReview(true);
     else if (!$('promo').hidden && promoResolve) promoResolve(null);
@@ -1750,7 +1760,10 @@
   const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const daysApart = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
   function rewards() {
-    return Object.assign({ runes: 0, earned: 0, streak: 0, best: 0, lastDay: null, shields: 0, bonusDay: null, syncedFor: null, extra: {} }, store.get(REWARDS, {}) || {});
+    const r = Object.assign({ runes: 0, earned: 0, streak: 0, best: 0, lastDay: null, shields: 0, bonusDay: null, syncedFor: null, extra: {} }, store.get(REWARDS, {}) || {});
+    ['runes', 'earned', 'streak', 'best', 'shields'].forEach((k) => { if (!Number.isFinite(r[k])) r[k] = 0; });
+    if (!r.extra || typeof r.extra !== 'object') r.extra = {};
+    return r;
   }
   // the streak as it stands today: kept if you played yesterday (or today), or if shields cover the missed days
   function streakToday(r = rewards()) {
@@ -1780,6 +1793,9 @@
     rwAddPending({ runes: n, earned: n, day: today, bonusDay: bonus ? today : null });
     if (shieldUsed) track('ember-used');
     if (milestone) { track('streak-' + r.streak); }
+    if (r.streak >= 7) setTimeout(() => earnBadge('streak7'), 0);
+    if (r.streak >= 30) setTimeout(() => earnBadge('streak30'), 0);
+    if (r.earned >= 1000) setTimeout(() => earnBadge('runes1000'), 0);
     return { n, base, bonus, streak: r.streak, shieldUsed, milestone, why };
   }
   /* v1.3.1: named players' rewards are saved online, so they follow the player to other devices (recovery code)
@@ -1791,6 +1807,7 @@
     if (!rwOnline()) return;
     const p = Object.assign({ runes: 0, earned: 0, shields: 0, days: [], bonusDay: null }, store.get(RW_PENDING, null) || {});
     p.runes += d.runes || 0; p.earned += d.earned || 0; p.shields += d.shields || 0;
+    if (d.extra) p.extra = true;
     if (d.day && !p.days.includes(d.day)) p.days.push(d.day);
     if (d.bonusDay && (!p.bonusDay || d.bonusDay > p.bonusDay)) p.bonusDay = d.bonusDay;
     store.set(RW_PENDING, p);
@@ -1802,12 +1819,13 @@
     const r = rewards(), pid = profile.player_id;
     const first = r.syncedFor !== pid;
     const pend = store.get(RW_PENDING, null);
-    const hasPend = !!(pend && (pend.runes || pend.earned || pend.shields || pend.days.length || pend.bonusDay));
+    const hasPend = !!(pend && (pend.runes || pend.earned || pend.shields || pend.days.length || pend.bonusDay || pend.extra));
     if (!first && !hasPend && fetchOnly && Date.now() - rwLastFetch < 60000) return;
     rwBusy = true;
     store.set(RW_PENDING, null);                      // claimed; put back if the save doesn't go through
-    const init = first ? { runes: r.runes, earned: r.earned, streak: r.streak, best: r.best, lastDay: r.lastDay, shields: r.shields, bonusDay: r.bonusDay } : null;
-    const res = await window.SBLadder.rewardsSync(profile, init, first ? null : (hasPend ? pend : null));
+    const init = first ? { runes: r.runes, earned: r.earned, streak: r.streak, best: r.best, lastDay: r.lastDay, shields: r.shields, bonusDay: r.bonusDay, extra: r.extra || {} } : null;
+    const delta = !first && hasPend ? Object.assign({}, pend, { extra: pend.extra ? (r.extra || {}) : undefined }) : null;
+    const res = await window.SBLadder.rewardsSync(profile, init, delta);
     rwBusy = false;
     if (res.error) {
       if (!first && hasPend && res.transient) rwAddBack(pend);
@@ -1820,11 +1838,15 @@
       return;
     }
     if (profile.player_id !== pid) return;          // switched player meanwhile
+    if (!res || typeof res !== 'object' || Array.isArray(res) || !Number.isFinite(res.runes)) {   // not a rewards state: keep ours
+      if (!first && hasPend) rwAddBack(pend);
+      return;
+    }
     rwLastFetch = Date.now();
     // the account's state, plus anything earned here while this save was on its way
     const later = store.get(RW_PENDING, null), now = rewards();
     const next = { runes: res.runes, earned: res.earned, streak: res.streak, best: res.best, lastDay: res.lastDay, shields: res.shields,
-      bonusDay: res.bonusDay, extra: res.extra || {}, syncedFor: pid };
+      bonusDay: res.bonusDay, extra: mergeExtra(res.extra || {}, now.extra || {}), syncedFor: pid };   // v1.4.0: keep what this device earned meanwhile
     if (later) {
       next.runes = Math.max(0, next.runes + later.runes); next.earned += later.earned; next.shields = Math.min(SHIELD_MAX, Math.max(0, next.shields + later.shields));
       if (now.lastDay && (!next.lastDay || now.lastDay > next.lastDay)) { next.lastDay = now.lastDay; next.streak = now.streak; next.best = Math.max(next.best, now.best); }
@@ -1834,10 +1856,29 @@
     renderRewards();
     if (rwAgain) { rwAgain = false; syncRewards(); }
   }
+  // the same merge the server does (supabase-update-v1.4.0.sql): nothing earned on either side is lost
+  function mergeExtra(a, b) {
+    const r = Object.assign({}, a || {});
+    b = b || {};
+    if (b.b) r.b = Object.assign({}, b.b, r.b || {});
+    if (b.lv) r.lv = Array.from(new Set((r.lv || []).concat(b.lv))).filter((x) => x >= 1 && x <= 7).sort((x, y) => x - y);
+    if (b.qd) r.qd = Array.from(new Set((r.qd || []).concat(b.qd))).sort().slice(-400);
+    if (b.own) r.own = Array.from(new Set((r.own || []).concat(b.own))).sort();
+    if (b.eq && (!r.eq || (b.eq.t || 0) >= (r.eq.t || 0))) r.eq = b.eq;
+    if (b.q && b.q.day) {
+      if (!r.q || !r.q.day || b.q.day > r.q.day) r.q = b.q;
+      else if (b.q.day === r.q.day) {
+        const p = Object.assign({}, r.q.p || {});
+        Object.keys(b.q.p || {}).forEach((k) => { p[k] = Math.max(p[k] || 0, b.q.p[k] || 0); });
+        r.q = { day: r.q.day, p, done: Array.from(new Set((r.q.done || []).concat(b.q.done || []))), chest: !!(r.q.chest || b.q.chest) };
+      }
+    }
+    return r;
+  }
   function rwAddBack(p) {
     const cur = store.get(RW_PENDING, null);
     if (!cur) { store.set(RW_PENDING, p); return; }
-    cur.runes += p.runes; cur.earned += p.earned; cur.shields += p.shields;
+    cur.runes += p.runes; cur.earned += p.earned; cur.shields += p.shields; if (p.extra) cur.extra = true;
     p.days.forEach((d) => { if (!cur.days.includes(d)) cur.days.push(d); });
     if (p.bonusDay && (!cur.bonusDay || p.bonusDay > cur.bonusDay)) cur.bonusDay = p.bonusDay;
     store.set(RW_PENDING, cur);
@@ -1859,15 +1900,21 @@
     if (w.shieldUsed) parts.push(w.shieldUsed === 1 ? 'an ember kept your flame alive' : `${w.shieldUsed} embers kept your flame alive`);
     return parts.join(' · ');
   }
-  function showRewardLine(el, w) { el.textContent = rewardText(w); el.hidden = !w; }
+  function showRewardLine(el, w) {
+    el.textContent = rewardText(w); el.hidden = !w;
+    if (w && w.notes && w.notes.length) { const ul = document.createElement('div'); ul.className = 'reward-notes'; ul.textContent = w.notes.join('\n'); el.appendChild(ul); }
+  }
   function renderRewards() {
     const r = rewards(), st = streakToday(r), today = dayKey();
     $('twStreak').textContent = `🔥 ${st}`;
     $('twRunes').textContent = `✦ ${r.runes.toLocaleString()}`;
+    { const q = questState(r), got = Object.keys((r.extra && r.extra.b) || {}).length;
+      $('twQuests').textContent = `📜 Quests ${q.done.length}/3 · 🏅 ${got}/${BADGES.length}`; $('twQuests').title = `Today's quests and your badges (${got} of ${BADGES.length})`;
+      $('twQuests').classList.toggle('all-done', q.chest); }
     $('twShields').innerHTML = `<i class="ember-ico" aria-hidden="true"></i> ${r.shields}/${SHIELD_MAX}`;
     const played = r.lastDay === today;
-    $('twNote').textContent = r.bonusDay !== today ? 'Your first game or puzzle today earns double runes.'
-      : played ? (st > 1 ? `You've played today. Come back tomorrow for day ${st + 1}.` : "You've played today. Come back tomorrow to start a streak.") : '';
+    $('twNote').textContent = r.bonusDay !== today ? 'First game or puzzle today: double runes.'
+      : played ? `Played today. Back tomorrow for day ${st + 1}.` : '';
     // v1.3.1: unnamed players keep rewards in this browser only; a name saves them online
     $('twSave').hidden = rwOnline() || !window.SBLadder.isLiveConfigured() || !r.earned;
     $('twBuy').disabled = r.runes < SHIELD_COST || r.shields >= SHIELD_MAX;
@@ -1889,6 +1936,153 @@
     if (await askName({ title: 'Save your runes and streak', text: 'Pick a name and your runes, streak and embers are saved online, so a new phone or the app keeps them (use your recovery code there). 3–16 letters, numbers or _. No sign-up.' })) { renderRewards(); toast('Saved. Your runes and streak now follow your name.'); }
   };
   $('twHelp').onclick = () => toast('Earn ✦ runes by finishing games (more for wins at higher levels), puzzles and friend games. Your first game each day earns double. Play any day to keep your 🔥 streak alive, and bank embers with runes: an ember relights the flame if you miss a day.', 7000);
+
+  /* ---------- quests and badges (v1.4.0) ----------
+     Three quests a day, the same for everyone (picked from the date). Each is worth 15 runes, and all three open a
+     40-rune chest. Badges are one-time achievements worth 25 runes each. Both live in rewards().extra and are merged
+     with other devices by the server (union / highest count), so nothing earned anywhere is lost. */
+  const QUEST_RUNES = 15, CHEST_RUNES = 40, BADGE_RUNES = 25;
+  const QUESTS = [
+    { id: 'finish', goal: 1, text: 'Finish a game against the stones' },
+    { id: 'win', goal: 1, text: 'Win a game' },
+    { id: 'win3', goal: 1, text: 'Beat Level 3 or higher' },
+    { id: 'quick', goal: 1, text: 'Win in 30 moves or fewer' },
+    { id: 'puzzle', goal: 1, text: "Solve today's puzzle" },
+    { id: 'checks', goal: 5, text: 'Give check 5 times' },
+    { id: 'knight', goal: 3, text: 'Capture 3 pieces with knights' },
+    { id: 'bishop', goal: 3, text: 'Capture 3 pieces with bishops' },
+    { id: 'pawn', goal: 5, text: 'Capture 5 pieces with pawns' },
+    { id: 'rook', goal: 2, text: 'Capture 2 pieces with rooks' },
+    { id: 'castle', goal: 1, text: 'Castle in a game' },
+    { id: 'promote', goal: 1, text: 'Promote a pawn' },
+  ];
+  const BADGES = [
+    { id: 'first-win', icon: '🏆', name: 'First win', text: 'Win any game' },
+    { id: 'mate', icon: '♚', name: 'Checkmate', text: 'Win by checkmate' },
+    { id: 'quick', icon: '⚡', name: 'Lightning', text: 'Win in 20 moves or fewer' },
+    { id: 'level4', icon: '🗿', name: 'Stone breaker', text: 'Beat Level 4' },
+    { id: 'level7', icon: '👑', name: 'Guardian slayer', text: 'Beat Level 7' },
+    { id: 'all7', icon: '🌟', name: 'All seven', text: 'Beat every level at least once' },
+    { id: 'puzzle', icon: '🧩', name: 'Puzzler', text: 'Solve a daily puzzle' },
+    { id: 'clean', icon: '💎', name: 'Flawless', text: 'Solve a daily puzzle on the first try' },
+    { id: 'streak7', icon: '🔥', name: 'Week of fire', text: 'Play 7 days in a row' },
+    { id: 'streak30', icon: '🌋', name: 'Eternal flame', text: 'Play 30 days in a row' },
+    { id: 'friend', icon: '👥', name: 'Good game', text: 'Finish a friend game' },
+    { id: 'friend-win', icon: '🤝', name: 'Friendly rival', text: 'Beat a friend' },
+    { id: 'queen', icon: '♛', name: 'Crowned', text: 'Promote a pawn to a queen' },
+    { id: 'knight-promo', icon: '♞', name: 'Odd choice', text: 'Promote a pawn to a knight' },
+    { id: 'quests7', icon: '📜', name: 'Questing', text: 'Finish all three quests on 7 days' },
+    { id: 'runes1000', icon: '✦', name: 'Rune hoard', text: 'Earn 1,000 runes in all' },
+  ];
+  let rewardNotes = null;                               // collected while a game or puzzle ends, shown on its card
+  function todaysQuests(day = dayKey()) {
+    let h = 2166136261;                                 // FNV-1a of the date: the same three for everyone today
+    for (const ch of day) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+    const pool = QUESTS.slice(), out = [];
+    while (out.length < 3) { h = (Math.imul(h ^ (h >>> 15), 2246822507) >>> 0) + 1; out.push(pool.splice(h % pool.length, 1)[0]); }
+    return out;
+  }
+  function questState(r) {
+    const today = dayKey();
+    const q = r.extra && r.extra.q;
+    return q && q.day === today ? q : { day: today, p: {}, done: [], chest: false };
+  }
+  function addRunes(n, why) {                           // runes outside a game result: no streak, no daily double
+    const r = rewards(); r.runes += n; r.earned += n; store.set(REWARDS, r);
+    rwAddPending({ runes: n, earned: n, extra: true });
+    if (r.earned >= 1000) earnBadge('runes1000');
+    renderRewards();
+  }
+  function note(text) { if (rewardNotes) rewardNotes.push(text); else toast(text, 4000); }
+  function earnBadge(id) {
+    const r = rewards(); r.extra = r.extra || {}; r.extra.b = r.extra.b || {};
+    if (r.extra.b[id]) return false;
+    const b = BADGES.find((x) => x.id === id); if (!b) return false;
+    r.extra.b[id] = dayKey(); store.set(REWARDS, r);
+    track('badge-' + id);
+    note(`${b.icon} Badge: ${b.name} +${BADGE_RUNES} ✦`);
+    addRunes(BADGE_RUNES, 'badge');
+    return true;
+  }
+  function questEvent(id, n = 1) {
+    const quest = todaysQuests().find((x) => x.id === id); if (!quest) return;
+    const r = rewards(); r.extra = r.extra || {};
+    const q = questState(r);
+    if (q.done.includes(id)) return;
+    q.p[id] = Math.min(quest.goal, (q.p[id] || 0) + n);
+    let gained = 0, chest = false;
+    if (q.p[id] >= quest.goal) { q.done.push(id); gained += QUEST_RUNES; }
+    if (q.done.length >= 3 && !q.chest) {
+      q.chest = true; chest = true; gained += CHEST_RUNES;
+      r.extra.qd = (r.extra.qd || []).filter((d) => d !== q.day).concat(q.day).slice(-400);
+    }
+    r.extra.q = q; store.set(REWARDS, r);
+    rwAddPending({ extra: true });
+    if (gained) {
+      track(chest ? 'quests-chest' : 'quest-done');
+      note(chest ? `📜 Quest done: ${quest.text} · all three done, the chest opens: +${gained} ✦` : `📜 Quest done: ${quest.text} +${gained} ✦`);
+      addRunes(gained, 'quest');
+      if (chest && (rewards().extra.qd || []).length >= 7) earnBadge('quests7');
+    }
+    renderRewards(); if (!$('questOverlay').hidden) renderQuests();
+  }
+  // a move you made in a game (not a puzzle, not Watch)
+  function moveQuests(played) {
+    if (watching || puzzle) return;
+    const t = typeOf(played.piece);
+    if (played.captured) questEvent({ N: 'knight', B: 'bishop', P: 'pawn', R: 'rook' }[t] || '_');
+    if (/[+#]$/.test(played.san)) questEvent('checks');
+    if (played.flags === 'k' || played.flags === 'q') questEvent('castle');
+    if (played.promotion) {
+      questEvent('promote');
+      const pt = typeOf(played.promotion);
+      if (pt === 'Q') earnBadge('queen'); else if (pt === 'N') earnBadge('knight-promo');
+    }
+  }
+  // a game that finished here (after its runes): quests and badges, shown on the result card
+  function gameQuests(res, reason, plies) {
+    if (watching || puzzle || plies < 2) return;
+    const won = res === 'W', moves = Math.ceil(plies / 2);
+    if (friend) {
+      earnBadge('friend'); if (won) earnBadge('friend-win');
+      return;
+    }
+    if (plies >= 10) questEvent('finish');
+    if (!won) return;
+    questEvent('win');
+    if (level >= 3) questEvent('win3');
+    if (moves <= 30) questEvent('quick');
+    earnBadge('first-win');
+    if (reason === 'checkmate') earnBadge('mate');
+    if (moves <= 20) earnBadge('quick');
+    if (level >= 4) earnBadge('level4');
+    if (level >= 7) earnBadge('level7');
+    const r = rewards(); r.extra = r.extra || {};
+    r.extra.lv = Array.from(new Set((r.extra.lv || []).concat(level))).sort((a, b) => a - b);
+    store.set(REWARDS, r); rwAddPending({ extra: true });
+    if (r.extra.lv.length >= 7) earnBadge('all7');
+  }
+
+  /* the Quests and badges window */
+  function renderQuests() {
+    const r = rewards(), q = questState(r), list = todaysQuests();
+    $('questList').innerHTML = list.map((x) => {
+      const n = q.p[x.id] || 0, done = q.done.includes(x.id);
+      return `<li class="${done ? 'done' : ''}"><span class="qk" aria-hidden="true">${done ? '✓' : ''}</span><span class="qt">${esc(x.text)}</span><span class="qn">${done ? `+${QUEST_RUNES} ✦` : x.goal > 1 ? `${n}/${x.goal}` : `${QUEST_RUNES} ✦`}</span></li>`;
+    }).join('');
+    $('questChest').textContent = q.chest ? `All three done today. The chest gave +${CHEST_RUNES} ✦. New quests in ${untilMidnight()}.`
+      : `Finish all three for a chest of +${CHEST_RUNES} ✦. New quests in ${untilMidnight()}.`;
+    const got = (r.extra && r.extra.b) || {};
+    $('badgeCount').textContent = `${Object.keys(got).filter((k) => BADGES.some((b) => b.id === k)).length} of ${BADGES.length}`;
+    $('badgeGrid').innerHTML = BADGES.map((b) => `<div class="badge${got[b.id] ? ' got' : ''}" title="${esc(b.text)}"><span class="bi" aria-hidden="true">${b.icon}</span><b>${esc(b.name)}</b><span class="small">${got[b.id] ? 'Earned' : esc(b.text)}</span></div>`).join('');
+  }
+  function untilMidnight() {
+    const n = new Date(), m = new Date(n); m.setHours(24, 0, 0, 0);
+    const mins = Math.max(1, Math.round((m - n) / 60000));
+    return mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`;
+  }
+  $('twQuests').onclick = () => { track('quests-open'); renderQuests(); $('questOverlay').hidden = false; $('questClose').focus(); };
+  $('questClose').onclick = () => { $('questOverlay').hidden = true; };
 
   /* ---------- play a friend (v1.2.0) ----------
      Turn-based games by link, like Words With Friends. Every move goes through the "friend" Edge Function, which
