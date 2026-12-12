@@ -44,7 +44,7 @@ Built to be shown on Tableau Public through a Web Page object, with the game hos
 
 Scores are kept in each player's browser until you connect a free [Supabase](https://supabase.com) project:
 
-1. Create a project, open **SQL Editor**, paste `supabase.sql` and run it, then do the same with `supabase-update-v0.5.sql` and `supabase-update-v0.6.1.sql`. Deploy the Edge Function in `supabase/functions/submit-game/index.ts` (Edge Functions → Deploy a new function → Via Editor, name `submit-game`, turn off "Enforce JWT verification"), then run `supabase-update-v1.0.sql`. For the daily puzzle, run `supabase-update-v1.1.sql` and `-v1.1.1.sql` and deploy `supabase/functions/puzzle/index.ts` the same way (name `puzzle`, JWT verification off); it reads the puzzle list from this site's `puzzles.json`. For friend games, run `supabase-update-v1.2.0.sql` and `-v1.2.1.sql` and deploy `supabase/functions/friend/index.ts` (name `friend`, JWT verification off).
+1. Create a project, open **SQL Editor**, paste `supabase/supabase.sql` and run it, then run the updates in `supabase/migrations/` in version order (each file says what it does; see the list below). In short: `supabase-update-v0.5.sql` and `-v0.6.1.sql`. Deploy the Edge Function in `supabase/functions/submit-game/index.ts` (Edge Functions → Deploy a new function → Via Editor, name `submit-game`, turn off "Enforce JWT verification"), then run `supabase-update-v1.0.sql`. For the daily puzzle, run `supabase-update-v1.1.sql` and `-v1.1.1.sql` and deploy `supabase/functions/puzzle/index.ts` the same way (name `puzzle`, JWT verification off); it reads the puzzle list from this site's `puzzles.json`. For friend games, run `supabase-update-v1.2.0.sql` and `-v1.2.1.sql` and deploy `supabase/functions/friend/index.ts` (name `friend`, JWT verification off).
 2. In **Project Settings → API Keys**, copy the **Publishable key** (starts with `sb_publishable_`) into `config.js`, and copy the **Project URL** from **Project Settings → Data API** (or the project's Connect screen).
 3. Commit. The leaderboard chip changes from ○ LOCAL to ● LIVE.
 
@@ -61,7 +61,6 @@ Each browser also replays its games' moves and refuses to submit any that are il
 | `engine.js`, `engine.worker.js` | The game's own computer opponent (levels 1–3), run off the main thread |
 | `sf.js` | Runs Stockfish for levels 4–7 |
 | `engine/` | Stockfish.js 17.1 lite single-threaded (`stockfish-17.1-lite-single-03e3232.js` + `.wasm`), GPLv3, from [nmrugg/stockfish.js](https://github.com/nmrugg/stockfish.js) |
-| `supabase-update-v0.4.sql`, `-v0.5.sql`, `-v0.6.1.sql` | One-time database updates (v0.5 adds the players table and the secure save function; v0.6.1 checks that results match how the game ended, filters names on the server, and adds a `hidden` switch) |
 | `render3d.js` | 3D board, original stone warriors and battle animation ([three.js](https://threejs.org), MIT, loaded from jsDelivr) |
 | `render.js` | Flat SVG board, used when 3D isn't available |
 | `audio.js` | Sound effects made with WebAudio (no audio files) |
@@ -70,15 +69,22 @@ Each browser also replays its games' moves and refuses to submit any that are il
 | `config.js` | Supabase settings (empty = local mode) |
 | `manifest.webmanifest`, `icon-*.png`, `apple-touch-icon.png` | Add to Home Screen: app name, colours and the original rook-and-rune icon |
 | `puzzles.json` | The daily puzzles: 1,092 days (156 weeks, to 18 Nov 2029, no repeats) from the [Lichess puzzle database](https://database.lichess.org/#puzzles) (public domain, CC0), rated 1000–1650, popularity 90+, 2,000+ plays, one per source game, each checked with the game's own rules. Day 1 = 23 Nov 2026 (UTC); the list repeats after the last day. Adding puzzles to the end never changes earlier days |
+| `supabase/supabase.sql` | Database tables and access rules (run first on a new project) |
+| `supabase/migrations/` | One-time database updates, run in version order (listed below), and `supabase-rollback-v1.4.1.sql` |
 | `supabase/functions/` | Server-side checks: `submit-game` (replays rated games), `puzzle` (checks puzzle solutions; the database times them) and `friend` (friend games: checks every move) |
-| `supabase-update-v1.4.1.sql` | Safer rewards and the shop: `reward_txns` ledger (each save and purchase ID counted once), `rewards_buy`, `reward_items` (prices), `reward_config` (`daily_cap`), the player's stored time zone. `supabase-rollback-v1.4.1.sql` undoes the functions |
-| `supabase-update-v1.4.0.sql` | Quests, badges (and later unlocks) saved online: `rewards_merge_extra()` merges each device's progress so nothing earned is lost |
-| `supabase-update-v1.3.2.sql` | Unique player names: renames existing duplicates (Filippo2), refuses taken names, `handle_available()` for the name box |
-| `supabase-update-v1.3.1.sql` | Runes, streak and embers saved online for named players (`player_rewards`, `rewards_sync`); removed by Delete my data. Embers are called `shields` in the code and the database (`shields`, `SHIELD_COST`, `SHIELD_MAX`); "Ember" is only the name players see |
-| `supabase-update-v1.2.1.sql` | Friend-game fixes: one rematch per game; a game where nobody moved expires after 14 days with no winner |
-| `supabase-update-v1.2.0.sql` | Friend games: `friend_games` and `friend_moves` tables (no browser access) and the functions the `friend` Edge Function calls; Delete my data also ends or empties the player's friend games |
-| `supabase-update-v1.0.sql`, `-v1.1.sql` | v1.0: only the Edge Function can save games. v1.1: puzzle results table, leaderboard view and streaks. v1.1.1: 3-second floor on solved times; hidden players left out of puzzle history. v1.1.3: private feedback table, 5 messages a day per browser |
-| `supabase.sql` | Database table and access rules |
+
+### Database updates (`supabase/migrations/`)
+
+Newest first. Each one is run once in Supabase → SQL Editor, after the ones before it.
+
+- `supabase-update-v1.4.1.sql`: Safer rewards and the shop: `reward_txns` ledger (each save and purchase ID counted once), `rewards_buy`, `reward_items` (prices), `reward_config` (`daily_cap`), the player's stored time zone. `supabase-rollback-v1.4.1.sql` undoes the functions
+- `supabase-update-v1.4.0.sql`: Quests, badges (and later unlocks) saved online: `rewards_merge_extra()` merges each device's progress so nothing earned is lost
+- `supabase-update-v1.3.2.sql`: Unique player names: renames existing duplicates (Filippo2), refuses taken names, `handle_available()` for the name box
+- `supabase-update-v1.3.1.sql`: Runes, streak and embers saved online for named players (`player_rewards`, `rewards_sync`); removed by Delete my data. Embers are called `shields` in the code and the database (`shields`, `SHIELD_COST`, `SHIELD_MAX`); "Ember" is only the name players see
+- `supabase-update-v1.2.1.sql`: Friend-game fixes: one rematch per game; a game where nobody moved expires after 14 days with no winner
+- `supabase-update-v1.2.0.sql`: Friend games: `friend_games` and `friend_moves` tables (no browser access) and the functions the `friend` Edge Function calls; Delete my data also ends or empties the player's friend games
+- `supabase-update-v1.0.sql`, `-v1.1.sql`: v1.0: only the Edge Function can save games. v1.1: puzzle results table, leaderboard view and streaks. v1.1.1: 3-second floor on solved times; hidden players left out of puzzle history. v1.1.3: private feedback table, 5 messages a day per browser
+- `supabase-update-v0.4.sql`, `-v0.5.sql`, `-v0.6.1.sql`: One-time database updates (v0.5 adds the players table and the secure save function; v0.6.1 checks that results match how the game ended, filters names on the server, and adds a `hidden` switch)
 
 ## Tableau Public
 
