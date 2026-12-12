@@ -59,7 +59,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.2.1');
+    worker = new Worker('engine.worker.js?v=1.3.2');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -364,6 +364,8 @@
     const playerWon = (result === '1-0' && playerColor === 'w') || (result === '0-1' && playerColor === 'b');
     const draw = result === '1/2-1/2';
     gameOver = { result, reason, res: draw ? 'D' : playerWon ? 'W' : 'L' };
+    lastReward = null;                                  // v1.3.0: runes and streak for a game that really finished here
+    if (!watching && !puzzle && (!friend || friend.status === 'active' || friend.endedLive)) lastReward = award(gameRunes(gameOver.res, game.sanHistory.length), 'game');
     if (reason === 'checkmate') {
       const loser = result === '1-0' ? 'b' : 'w';
       setStatus('Checkmate');
@@ -408,6 +410,7 @@
     $('resultTip').hidden = !(reason === 'stalemate' && material(playerColor) > material(playerColor === 'w' ? 'b' : 'w'));
     $('resultSub').textContent = `${res === 'W' ? 'You beat' : res === 'D' ? 'You drew with' : 'You lost to'} Level ${level} ${LEVELS[level].name} ${why} in ${Math.ceil(game.sanHistory.length / 2)} move${Math.ceil(game.sanHistory.length / 2) === 1 ? '' : 's'}.`;
     $('againBtn').textContent = friend ? 'Rematch' : 'Play again';
+    showRewardLine($('rewardLine'), lastReward);
     if (friend) {                                       // v1.2.0: friend games aren't rated
       const n = Math.ceil(game.sanHistory.length / 2);
       $('resultSub').textContent = `${res === 'W' ? 'You beat' : res === 'D' ? 'You drew with' : 'You lost to'} ${friend.opp} ${why}${n ? ` in ${n} move${n === 1 ? '' : 's'}` : ''}.`;
@@ -1118,10 +1121,16 @@
       $('recoveryCode').value = `${profile.player_id}.${profile.secret}`; $('recoveryInput').value = ''; $('recoveryNote').textContent = '';
       $('startChoice').hidden = !!simple || hasGames || !!profile.start;
       document.querySelectorAll('input[name=start]').forEach((r) => { r.checked = Number(r.value) === (profile.start || 800); });
-      $('nameForm').onsubmit = (ev) => {
+      $('nameForm').onsubmit = async (ev) => {
         ev.preventDefault();
         const n = $('nameInput').value.trim(), problem = nameProblem(n);
         if (problem) { $('nameError').textContent = problem; return; }
+        if (n.toLowerCase() !== (profile.handle || '').toLowerCase()) {   // v1.3.2: one player per name
+          $('nameError').textContent = 'Checking the name…';
+          const free = await window.SBLadder.nameAvailable(n, profile.player_id);
+          if (free === false) { $('nameError').textContent = 'That name is taken. Try another, or add a number.'; return; }
+          $('nameError').textContent = '';
+        }
         const renamed = profile.handle && profile.handle !== n;
         if (renamed && ladderData && ladderData.me && window.SBLadder.mode === 'live') {
           window.SBLadder.rename(profile.player_id, profile.secret, n).then((ok) => { if (!ok) toast('Could not rename on the leaderboard. Try again later.'); refreshLadder(); });
@@ -1132,6 +1141,7 @@
         if (!profile.start) profile.start = simple ? 800 : 1200; // players from before v0.4 started at 1200
         store.set('spellbound.profile', profile);
         $('nameOverlay').hidden = true; renderRating();
+        syncRewards();                                  // v1.3.1: from now on, runes and streak are saved online
         resolve(true);
       };
       $('nameCancel').onclick = () => { $('nameOverlay').hidden = true; resolve(false); };
@@ -1168,7 +1178,8 @@
     if (!mm) { $('recoveryNote').textContent = "That doesn't look like a recovery code."; return; }
     profile.player_id = mm[1].toLowerCase(); profile.secret = mm[2].toLowerCase(); profile.start = profile.start || 800; profile.restored = true;
     store.set('spellbound.profile', profile);
-    $('recoveryNote').textContent = 'Restored. Loading your rating…';
+    $('recoveryNote').textContent = 'Restored. Loading your rating, runes and streak…';
+    syncRewards();
     refreshLadder().then(() => { if (ladderData && ladderData.me) { $('startChoice').hidden = true; } });
   };
 
@@ -1179,6 +1190,11 @@
     // you). A restored recovery code still looks itself up so the name comes back.
     ladderData = await window.SBLadder.board(profile.handle || profile.restored ? profile.player_id : null);
     if (ladderData.me && !profile.handle) { const top = ladderData.ranked.find((p) => p.player_id === profile.player_id); if (top) profile.handle = top.handle; }
+    // v1.3.2: the server's name wins (names are unique; a duplicate may have been renamed, e.g. Filippo2)
+    if (ladderData.me && ladderData.me.handle && ladderData.me.handle !== profile.handle) {
+      const was = profile.handle; profile.handle = ladderData.me.handle; store.set('spellbound.profile', profile);
+      if (was) toast(`Names are now unique, so yours is ${profile.handle}. Change it any time with ✎.`, 6000);
+    }
     const live = ladderData.mode === 'live';
     $('chip').textContent = live ? '● LIVE' : '○ LOCAL'; $('chip').classList.toggle('live', live);
     $('ladderNote').textContent = live ? '' : 'Scores are kept in this browser.';
@@ -1571,13 +1587,14 @@
       const h = puzzleHistory(); h[day] = rec; store.set(PUZZLES, h);
       store.set(PUZZLE_RUN, null);
       updatePuzzleDot();
+      p.reward = award(solved ? (p.mistakes === 0 ? 30 : 20) : 5, 'puzzle');   // v1.3.0
     }
     if (puzzle !== p) return;
     puzzleBoardCache = null;
     if (ladderTab === 'puzzle') renderLadder();
     await wait(solved ? 700 : 300);
     if (puzzle !== p) return;
-    showPuzzleResult(day, p.e, rec, false, note, p.practice);
+    showPuzzleResult(day, p.e, rec, false, note, p.practice, p.reward);
     syncWake();
     setTimeout(() => offerUpdate(), 2500);              // a new version can load now, between puzzle and next game
   }
@@ -1588,7 +1605,8 @@
     return `Spellbound Chess 🧩 #${day}\n${rec.solved ? `✅ ${slips} · ${fmtTime(rec.ms)}` : '❌ not solved'}${streak > 1 ? `\n🔥 ${streak} days in a row` : ''}\nluigicicciari.github.io/spellbound-chess`;
   }
 
-  function showPuzzleResult(day, e, rec, already, note, practice) {
+  function showPuzzleResult(day, e, rec, already, note, practice, reward) {
+    showRewardLine($('puzzleReward'), reward || null);
     $('puzzleTitle').textContent = practice ? (rec.solved ? 'Solved (practice)' : 'Practice over') : rec.solved ? (rec.mistakes === 0 ? 'Solved, first try!' : 'Solved!') : 'Not this time';
     $('puzzleSub').textContent = already ? `You've done today's puzzle #${day}. A new one arrives in ${untilNext()}.`
       : `Puzzle #${day} · rated ${e.rating} on Lichess · ${day < puzzleDay() ? 'a new puzzle is out now' : `next puzzle in ${untilNext()}`}`;
@@ -1721,6 +1739,156 @@
     else if (!$('hintPanel').hidden) { $('hintPanel').hidden = true; R.showArrow(-1); }
     else if (selected !== null && phase === 'player') clearSelection();
   });
+
+  /* ---------- rewards (v1.3.0): runes, play streak, first-game bonus, embers ----------
+     Runes are earned by playing and spent only on embers now (stone colours and boards later). An ember is a banked
+     coal that relights the streak flame after a missed day; inside the code and the database it is still "shields". They live in
+     this browser. Never bought with money and never an advantage. The day follows the player's own clock. */
+  const REWARDS = 'spellbound.rewards';
+  const SHIELD_COST = 50, SHIELD_MAX = 2, MILESTONES = { 3: 20, 7: 50, 14: 100, 30: 200, 100: 500 };
+  let lastReward = null;                               // what the game just finished earned, for the result card
+  const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const daysApart = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+  function rewards() {
+    return Object.assign({ runes: 0, earned: 0, streak: 0, best: 0, lastDay: null, shields: 0, bonusDay: null, syncedFor: null, extra: {} }, store.get(REWARDS, {}) || {});
+  }
+  // the streak as it stands today: kept if you played yesterday (or today), or if shields cover the missed days
+  function streakToday(r = rewards()) {
+    if (!r.lastDay) return 0;
+    const gap = daysApart(r.lastDay, dayKey());
+    return gap <= 1 || gap - 1 <= r.shields ? r.streak : 0;
+  }
+  // Record a day of play and add runes. base 0 = counts for the streak only (a move in a friend game).
+  function award(base, why) {
+    const r = rewards(), today = dayKey();
+    let shieldUsed = 0, milestone = 0;
+    if (r.lastDay !== today) {
+      const gap = r.lastDay ? daysApart(r.lastDay, today) : null;
+      if (gap === 1) r.streak += 1;
+      else if (gap && gap > 1 && gap - 1 <= r.shields) { shieldUsed = gap - 1; r.shields -= shieldUsed; r.streak += 1; }
+      else r.streak = 1;
+      r.lastDay = today;
+      milestone = MILESTONES[r.streak] || 0;
+      r.best = Math.max(r.best, r.streak);
+    }
+    let n = base, bonus = false;
+    if (base > 0 && r.bonusDay !== today) { n = base * 2; bonus = true; r.bonusDay = today; }
+    n += milestone;
+    r.runes += n; r.earned += n;
+    store.set(REWARDS, r);
+    renderRewards();
+    rwAddPending({ runes: n, earned: n, day: today, bonusDay: bonus ? today : null });
+    if (shieldUsed) track('ember-used');
+    if (milestone) { track('streak-' + r.streak); }
+    return { n, base, bonus, streak: r.streak, shieldUsed, milestone, why };
+  }
+  /* v1.3.1: named players' rewards are saved online, so they follow the player to other devices (recovery code)
+     and survive reinstalling the app. This browser keeps its own copy plus what changed since the last save. */
+  const RW_PENDING = 'spellbound.rewardsPending';
+  let rwBusy = false, rwAgain = false, rwLastFetch = 0, rwRetry = null, rwNameWarned = false;
+  const rwOnline = () => !!(profile.player_id && profile.secret && (profile.handle || profile.restored)) && window.SBLadder.isLiveConfigured();
+  function rwAddPending(d) {
+    if (!rwOnline()) return;
+    const p = Object.assign({ runes: 0, earned: 0, shields: 0, days: [], bonusDay: null }, store.get(RW_PENDING, null) || {});
+    p.runes += d.runes || 0; p.earned += d.earned || 0; p.shields += d.shields || 0;
+    if (d.day && !p.days.includes(d.day)) p.days.push(d.day);
+    if (d.bonusDay && (!p.bonusDay || d.bonusDay > p.bonusDay)) p.bonusDay = d.bonusDay;
+    store.set(RW_PENDING, p);
+    syncRewards();
+  }
+  async function syncRewards(fetchOnly) {
+    if (!rwOnline()) return;
+    if (rwBusy) { rwAgain = true; return; }
+    const r = rewards(), pid = profile.player_id;
+    const first = r.syncedFor !== pid;
+    const pend = store.get(RW_PENDING, null);
+    const hasPend = !!(pend && (pend.runes || pend.earned || pend.shields || pend.days.length || pend.bonusDay));
+    if (!first && !hasPend && fetchOnly && Date.now() - rwLastFetch < 60000) return;
+    rwBusy = true;
+    store.set(RW_PENDING, null);                      // claimed; put back if the save doesn't go through
+    const init = first ? { runes: r.runes, earned: r.earned, streak: r.streak, best: r.best, lastDay: r.lastDay, shields: r.shields, bonusDay: r.bonusDay } : null;
+    const res = await window.SBLadder.rewardsSync(profile, init, first ? null : (hasPend ? pend : null));
+    rwBusy = false;
+    if (res.error) {
+      if (!first && hasPend && res.transient) rwAddBack(pend);
+      if (!first && hasPend && /name is taken/.test(res.error)) rwAddBack(pend);
+      if (/name is taken/.test(res.error) && !rwNameWarned) {   // v1.3.2: a name kept only in this browser, now someone else's
+        rwNameWarned = true;
+        toast(`Another player already has the name ${profile.handle}. Pick a new one with ✎ to save your runes and streak online.`, 7000);
+      }
+      if (res.transient && !rwRetry) rwRetry = setTimeout(() => { rwRetry = null; syncRewards(); }, /busy/.test(res.error) ? 3000 : 60000);
+      return;
+    }
+    if (profile.player_id !== pid) return;          // switched player meanwhile
+    rwLastFetch = Date.now();
+    // the account's state, plus anything earned here while this save was on its way
+    const later = store.get(RW_PENDING, null), now = rewards();
+    const next = { runes: res.runes, earned: res.earned, streak: res.streak, best: res.best, lastDay: res.lastDay, shields: res.shields,
+      bonusDay: res.bonusDay, extra: res.extra || {}, syncedFor: pid };
+    if (later) {
+      next.runes = Math.max(0, next.runes + later.runes); next.earned += later.earned; next.shields = Math.min(SHIELD_MAX, Math.max(0, next.shields + later.shields));
+      if (now.lastDay && (!next.lastDay || now.lastDay > next.lastDay)) { next.lastDay = now.lastDay; next.streak = now.streak; next.best = Math.max(next.best, now.best); }
+      if (later.bonusDay && (!next.bonusDay || later.bonusDay > next.bonusDay)) next.bonusDay = later.bonusDay;
+    }
+    store.set(REWARDS, next);
+    renderRewards();
+    if (rwAgain) { rwAgain = false; syncRewards(); }
+  }
+  function rwAddBack(p) {
+    const cur = store.get(RW_PENDING, null);
+    if (!cur) { store.set(RW_PENDING, p); return; }
+    cur.runes += p.runes; cur.earned += p.earned; cur.shields += p.shields;
+    p.days.forEach((d) => { if (!cur.days.includes(d)) cur.days.push(d); });
+    if (p.bonusDay && (!cur.bonusDay || p.bonusDay > cur.bonusDay)) cur.bonusDay = p.bonusDay;
+    store.set(RW_PENDING, cur);
+  }
+
+  // runes for a finished game: short games earn nothing, so instant resigns don't farm
+  function gameRunes(res, plies) {
+    if (plies < 10) return 0;
+    if (friend) return res === 'W' ? 25 : res === 'D' ? 15 : 10;
+    const base = res === 'W' ? 10 + 5 * level : res === 'D' ? 10 : 5;
+    return base + (rated() ? 5 : 0);
+  }
+  function rewardText(w) {
+    if (!w) return '';
+    const parts = [];
+    if (w.n > 0) parts.push(`+${w.n} ✦ runes${w.bonus ? ' (first of the day, doubled)' : ''}`);
+    parts.push(`🔥 Day ${w.streak}`);
+    if (w.milestone) parts.push(`${w.streak}-day streak bonus +${w.milestone} ✦`);
+    if (w.shieldUsed) parts.push(w.shieldUsed === 1 ? 'an ember kept your flame alive' : `${w.shieldUsed} embers kept your flame alive`);
+    return parts.join(' · ');
+  }
+  function showRewardLine(el, w) { el.textContent = rewardText(w); el.hidden = !w; }
+  function renderRewards() {
+    const r = rewards(), st = streakToday(r), today = dayKey();
+    $('twStreak').textContent = `🔥 ${st}`;
+    $('twRunes').textContent = `✦ ${r.runes.toLocaleString()}`;
+    $('twShields').innerHTML = `<i class="ember-ico" aria-hidden="true"></i> ${r.shields}/${SHIELD_MAX}`;
+    const played = r.lastDay === today;
+    $('twNote').textContent = r.bonusDay !== today ? 'Your first game or puzzle today earns double runes.'
+      : played ? (st > 1 ? `You've played today. Come back tomorrow for day ${st + 1}.` : "You've played today. Come back tomorrow to start a streak.") : '';
+    // v1.3.1: unnamed players keep rewards in this browser only; a name saves them online
+    $('twSave').hidden = rwOnline() || !window.SBLadder.isLiveConfigured() || !r.earned;
+    $('twBuy').disabled = r.runes < SHIELD_COST || r.shields >= SHIELD_MAX;
+    $('twBuy').textContent = r.shields >= SHIELD_MAX ? 'Embers full' : `Bank an ember · ${SHIELD_COST} ✦`;
+    $('twBuy').title = 'An ember relights your streak flame if you miss a day. It is used automatically.';
+  }
+  $('twBuy').onclick = async () => {
+    const r = rewards();
+    if (r.runes < SHIELD_COST || r.shields >= SHIELD_MAX) return;
+    if (!(await confirmBox('Bank an ember?', `It costs ${SHIELD_COST} runes. If you miss a day, the ember relights your streak flame, so your streak keeps going. It's used automatically, and you can hold ${SHIELD_MAX}.`, { yes: 'Bank ember', no: 'Not now' }))) return;
+    const r2 = rewards();
+    if (r2.runes < SHIELD_COST || r2.shields >= SHIELD_MAX) return;
+    r2.runes -= SHIELD_COST; r2.shields += 1; store.set(REWARDS, r2);
+    rwAddPending({ runes: -SHIELD_COST, shields: 1 });
+    track('ember-banked'); renderRewards(); toast('Ember banked. A missed day won’t put out your flame.');
+  };
+  $('twSave').onclick = async () => {
+    track('rewards-save-name');
+    if (await askName({ title: 'Save your runes and streak', text: 'Pick a name and your runes, streak and embers are saved online, so a new phone or the app keeps them (use your recovery code there). 3–16 letters, numbers or _. No sign-up.' })) { renderRewards(); toast('Saved. Your runes and streak now follow your name.'); }
+  };
+  $('twHelp').onclick = () => toast('Earn ✦ runes by finishing games (more for wins at higher levels), puzzles and friend games. Your first game each day earns double. Play any day to keep your 🔥 streak alive, and bank embers with runes: an ember relights the flame if you miss a day.', 7000);
 
   /* ---------- play a friend (v1.2.0) ----------
      Turn-based games by link, like Words With Friends. Every move goes through the "friend" Edge Function, which
@@ -1871,6 +2039,7 @@
     }
     if (friend.ply === 0) track('friend-move');
     friend.ply = r.ply; friend.server = r;
+    award(0, 'friend move');                            // v1.3.0: a move in a friend game keeps your streak
     return true;
   }
 
@@ -1895,7 +2064,7 @@
     else if (r.status !== friend.status || r.draw_offer !== friend.drawOffer) friendSettle(r);
   }
   setInterval(() => friendPoll(), 20000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { friendPoll(true); refreshFriendDot(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { friendPoll(true); refreshFriendDot(); renderRewards(); syncRewards(true); } });
 
   async function friendResign() {
     const waiting = friend.status === 'waiting';
@@ -2119,6 +2288,8 @@
   if (!R.is3D && flatWhy) setTimeout(() => toast(`Showing the flat board: ${flatWhy}.`, 7000), 1200); // says why, so it can be fixed
   if (!settings.seenHelp && !/[?&]g=/.test(location.search)) showHelp(false);   // v1.2.1: a challenge link goes straight to the challenge
   refreshLadder().then(() => flushPending(false));
+  renderRewards();
+  syncRewards(true);
   newGame();
   handleFriendLink();
   refreshFriendDot();

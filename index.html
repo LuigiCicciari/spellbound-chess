@@ -31,7 +31,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.2.1">
+  <link rel="stylesheet" href="style.css?v=1.3.2">
 </head>
 <body>
   <div class="app" id="app">
@@ -95,6 +95,14 @@
       </section>
 
       <aside class="side" id="sidePanel">
+        <section class="card today-card" aria-label="Your streak, runes and embers">
+          <div class="today-row">
+            <div class="tc"><b id="twStreak">🔥 0</b><span>DAY STREAK</span></div>
+            <div class="tc"><b id="twRunes">✦ 0</b><span>RUNES</span></div>
+            <div class="tc" title="Embers relight your streak flame after a missed day"><b id="twShields"><i class="ember-ico" aria-hidden="true"></i> 0/2</b><span>EMBERS</span></div>
+          </div>
+          <div class="today-foot"><span class="small" id="twNote"></span><span class="today-btns"><button type="button" class="link" id="twSave" hidden title="Pick a name so your runes and streak are saved online">Save online</button><button type="button" class="link" id="twHelp" aria-label="How runes work">?</button><button type="button" class="btn" id="twBuy">Bank an ember</button></span></div>
+        </section>
         <section class="card rating-card" aria-label="Your rating">
           <div class="who">
             <span id="handle" class="handle">Unnamed player</span>
@@ -202,6 +210,7 @@
       <div class="result-sub" id="resultSub"></div>
       <div class="result-tip" id="resultTip" hidden>💡 Stalemate means the side to move has no legal move but isn't in check, and it's a draw. When you're winning, leave the enemy king a square to move to and go for checkmate.</div>
       <div class="result-delta" id="resultDelta"></div>
+      <div class="reward-line" id="rewardLine" hidden></div>
       <div class="next-step" id="nextStep" hidden><span id="nextStepText"></span> <button class="btn" type="button" id="nextStepBtn"></button></div>
       <div class="dialog-buttons">
         <button class="btn primary" id="saveBtn">Save to leaderboard</button>
@@ -220,6 +229,7 @@
       <div class="result-title" id="puzzleTitle">Solved!</div>
       <div class="result-sub" id="puzzleSub"></div>
       <div class="puzzle-stats" id="puzzleStats"></div>
+      <div class="reward-line" id="puzzleReward" hidden></div>
       <pre class="share-preview" id="puzzleShare"></pre>
       <div class="dialog-buttons">
         <button class="btn primary" id="puzzleShareBtn">Copy result</button>
@@ -380,21 +390,21 @@
   <div class="toast" id="toast" role="status" hidden></div>
   <div class="update-bar" id="updateBar" role="status" hidden>A new version of Spellbound Chess is ready. <button class="btn primary" id="updateBtn">Reload</button><button class="btn" id="updateLater" aria-label="Not now">Later</button></div>
 
-  <script src="config.js?v=1.2.1"></script>
-  <script src="rules.js?v=1.2.1"></script>
-  <script src="openings.js?v=1.2.1"></script>
-  <script src="engine.js?v=1.2.1"></script>
-  <script src="audio.js?v=1.2.1"></script>
-  <script src="render.js?v=1.2.1"></script>
-  <script src="ladder.js?v=1.2.1"></script>
-  <script src="sf.js?v=1.2.1"></script>
+  <script src="config.js?v=1.3.2"></script>
+  <script src="rules.js?v=1.3.2"></script>
+  <script src="openings.js?v=1.3.2"></script>
+  <script src="engine.js?v=1.3.2"></script>
+  <script src="audio.js?v=1.3.2"></script>
+  <script src="render.js?v=1.3.2"></script>
+  <script src="ladder.js?v=1.3.2"></script>
+  <script src="sf.js?v=1.3.2"></script>
   <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }</script>
   <script type="module">
     // Load the 3D board if the browser can; otherwise the flat board is used.
     try {
-      await Promise.race([import('./render3d.js?v=1.2.1'), new Promise((_, no) => setTimeout(() => no(new Error('the 3D files took too long to load')), 15000))]);
+      await Promise.race([import('./render3d.js?v=1.3.2'), new Promise((_, no) => setTimeout(() => no(new Error('the 3D files took too long to load')), 15000))]);
     } catch (e) { window.SB3DError = (e && e.message) || String(e); console.warn('Spellbound Chess: 3D board unavailable, using the flat board.', e); }
-    const s = document.createElement('script'); s.src = 'main.js?v=1.2.1'; document.body.appendChild(s);
+    const s = document.createElement('script'); s.src = 'main.js?v=1.3.2'; document.body.appendChild(s);
   </script>
   <!-- Anonymous visit counter (GoatCounter: no cookies, no personal data, no consent banner needed). -->
   <script data-goatcounter="https://spellbound.goatcounter.com/count" data-goatcounter-settings='{"allow_frame": true}' async src="https://gc.zgo.at/count.js"></script>

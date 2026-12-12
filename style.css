@@ -465,3 +465,18 @@ a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items
 body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, body.friend-game .controls label:has(#clockSel) { display: none; }
 .friend-row { margin-bottom: 10px; }
 .friend-row .btn { width: 100%; }
+
+/* v1.3.0: rewards */
+.today-card { padding-top: 10px; padding-bottom: 10px; }
+.today-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
+.today-row .tc { display: flex; flex-direction: column; gap: 2px; }
+.today-row b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.today-row span { font-size: 10px; letter-spacing: .08em; color: var(--text-2); }
+.today-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.today-foot .small { min-width: 0; }
+.today-btns { display: flex; align-items: center; gap: 6px; flex: none; }
+.today-btns .btn { padding: 4px 9px; font-size: 12px; }
+.reward-line { margin: 8px 0 2px; font-size: 14px; color: #E8C66A; }
+.ember-ico { display: inline-block; width: .62em; height: .62em; border-radius: 50% 50% 46% 54%; vertical-align: .08em;
+  background: radial-gradient(circle at 38% 35%, #FFE29A 0 14%, #F59E2B 38%, #B6401A 72%, #4A1A0C 100%);
+  box-shadow: 0 0 6px 1px rgba(245, 140, 40, .55); }

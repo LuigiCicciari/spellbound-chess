@@ -137,7 +137,7 @@
         const m = meRows[0] || null;
         let me = null;
         if (m) {
-          me = { rating: m.rating, games: m.games, w: m.wins, d: m.draws, l: m.losses, best: m.best_level, start: m.start_rating, rank: null };
+          me = { handle: m.handle, rating: m.rating, games: m.games, w: m.wins, d: m.draws, l: m.losses, best: m.best_level, start: m.start_rating, rank: null };
           if (m.games >= PROVISIONAL) {
             const above = await rest(`players?select=player_id&games=gte.${PROVISIONAL}${vis}&rating=gt.${m.rating}&limit=1`, { count: true, headers: { Prefer: 'count=exact' } });
             me.rank = countFrom(above.range) + 1;
@@ -242,6 +242,28 @@
     } catch (e) { return { error: e.message || 'network error' }; }
   }
 
+  /* v1.3.2: names are unique (ignoring capitals). true = free (or already yours), false = taken, null = couldn't check */
+  async function nameAvailable(name, playerId) {
+    if (!live()) return null;
+    try { return await rest('rpc/handle_available', { method: 'POST', body: JSON.stringify({ p_handle: name, p_player_id: playerId || null }) }); }
+    catch (e) { return null; }
+  }
+
+  /* ---------- rewards saved online (v1.3.1) ----------
+     Sends this browser's first full state (init) or what changed since its last save (delta); returns the
+     account's whole state, or { error, transient } (transient = couldn't reach it or busy: try again later). */
+  async function rewardsSync(profile, init, delta) {
+    if (!live()) return { error: 'offline', transient: true };
+    try {
+      return await rest('rpc/rewards_sync', { method: 'POST', body: JSON.stringify({
+        p_player_id: profile.player_id, p_secret: profile.secret, p_handle: profile.handle || null,
+        p_start_rating: profile.start || 800, p_init: init || null, p_delta: delta || null }) });
+    } catch (e) {
+      const msg = e.message || 'network error';
+      return { error: msg, transient: !e.status || e.status >= 500 || /busy/.test(msg) || e.status === 404 };
+    }
+  }
+
   /* ---------- daily puzzle (v1.1) ---------- */
   // All writes go through the "puzzle" Edge Function: it checks the solution, and the database keeps the clock.
   // Each returns the server's JSON, or { error, transient } (transient = couldn't reach it; refused = not transient).
@@ -294,7 +316,7 @@
     } catch (e) { return { error: e.message || 'network error' }; }
   }
 
-  const api = { verify, compute, preview, board, levelBoard, save, rename, feedback, deletePlayer, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
+  const api = { verify, compute, preview, board, levelBoard, save, rename, feedback, deletePlayer, rewardsSync, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SBLadder = api;
 })(typeof window !== 'undefined' ? window : this);
