@@ -37,6 +37,7 @@ Built to be shown on Tableau Public through a Web Page object, with the game hos
 - ✦ **Runes and streaks** (v1.3): finishing games, puzzles and friend games earns runes (more for wins at higher levels; games under 10 moves earn none), the first game each day earns double, and any day you play keeps your 🔥 play streak, with bonus runes at 3, 7, 14, 30 and 100 days. Runes buy embers (up to 2): an ember relights the streak flame after a missed day, automatically. Names are unique, ignoring capitals (v1.3.2). Kept in the browser and, for named players, saved online (v1.3.1, `supabase-update-v1.3.1.sql`) so they follow the player to other devices via the recovery code; never bought with money
 - 📜 **Daily quests and badges** (v1.4): three quests a day, the same for everyone (win a game, give 5 checks, capture with knights, castle, solve the puzzle…), 15 runes each and a 40-rune chest for all three; 16 badges (first win, checkmate, beat Level 7, beat every level, 7- and 30-day streaks, flawless puzzle, friend games…) worth 25 runes each. Saved online with the runes for named players and merged across devices (`supabase-update-v1.4.0.sql`)
 - 🛍 **Rune shop** (v1.4.1): spend runes on embers, two stone styles (Frost & Deepwater, Pale Jade & Forest) and two boards (Grey Marble, Mossy Ruins). Looks only: the same shapes, sizes, rune colours and hit areas, white stays light and black stays dark, and each player sees only their own choice. Purchases go through the server (`rewards_buy`), which checks the price and balance and charges once even if the answer is lost or two devices buy at once. Every reward save carries a transaction ID, so a retry is never counted twice, and a generous daily rune limit (2,000, set in `reward_config`) counts the day in the player's own time zone. No real-money purchases
+- 🔑 **Optional accounts** (v1.5.0, shown with `?accounts=1` while it is tested): sign in with an email and a 6-digit code (no password) from the ✎ name dialog, and your player follows you to any browser, Tableau or a future app. An account points at your existing player; nothing is merged or copied. Each device gets its own key that can be signed out on its own; "Sign out other devices" and "New backup code" need a fresh emailed code. Recovery codes keep working as a backup. Guests play exactly as before
 - 👥 **Play a friend** (v1.2): turn-based games by link, like Words With Friends. Create a challenge (pick White, Black or Random), share the link, and you each move whenever you have time; the page checks for the other player's move every 20 seconds and whenever you come back to it, and an orange dot on 👥 shows when it's your turn in any game. Draw offers, resign, rematch (colours swap), and a "Nudge" message to send. A challenge link expires after 7 days; a game with no move for 14 days goes to the player who was waiting; up to 20 games at once. Not rated, no clock, no undo or hints. Needs a leaderboard name. Every move goes through the `friend` Edge Function, which replays the game with the game's own rules before the database saves it
 - 🧩 **Daily puzzle**: one position a day, the same for everyone (new at midnight UTC). The stones play their move, you find the winning line; a wrong move is a slip and you try again (the piece shakes its head and a message says so); after 3 slips a Hint shows which piece to move (it counts as a slip); a short explainer appears before your first puzzle; any move that gives checkmate counts. Mondays are easiest and Sundays hardest. You get your time, slips, a day streak and a result to share; named players appear on the PUZZLE leaderboard tab (first-try solves first, then fastest). The puzzle server checks the line and the database keeps the time from when the puzzle first opens (a solve under 3 seconds is refused), so a time can't simply be typed in. Slips are counted by the browser, and a determined cheater could still read the answer: the board is for fun, not proof
 
@@ -64,6 +65,7 @@ Each browser also replays its games' moves and refuses to submit any that are il
 | `render3d.js` | 3D board, original stone warriors and battle animation ([three.js](https://threejs.org), MIT, loaded from jsDelivr) |
 | `render.js` | Flat SVG board, used when 3D isn't available |
 | `audio.js` | Sound effects made with WebAudio (no audio files) |
+| `account.js` | Accounts (v1.5.0): the sign-in client (Supabase Auth's email code API), where credentials are kept, anonymous diagnostics, the guarded store that stops a stale tab writing a player's data, and parking/switching profiles on a device |
 | `ladder.js` | Saving games, verification, Elo, and the leaderboard |
 | `main.js` | Game flow and controls |
 | `config.js` | Supabase settings (empty = local mode) |
@@ -77,6 +79,7 @@ Each browser also replays its games' moves and refuses to submit any that are il
 
 Newest first. Each one is run once in Supabase → SQL Editor, after the ones before it.
 
+- `supabase-update-v1.5.0.sql`: Optional accounts: `player_accounts` (one account ↔ one player), `player_keys` (revocable device keys), `player_key_ok()` used by the 5 functions that check a secret, fresh-sign-in checks (`account_ctx`, action-bound re-verification), notices, disputes, the account log, deletion jobs and anonymous diagnostics. `supabase-rollback-v1.5.0.sql` removes the account functions and keeps device keys working
 - `supabase-update-v1.4.1.sql`: Safer rewards and the shop: `reward_txns` ledger (each save and purchase ID counted once), `rewards_buy`, `reward_items` (prices), `reward_config` (`daily_cap`), the player's stored time zone. `supabase-rollback-v1.4.1.sql` undoes the functions
 - `supabase-update-v1.4.0.sql`: Quests, badges (and later unlocks) saved online: `rewards_merge_extra()` merges each device's progress so nothing earned is lost
 - `supabase-update-v1.3.2.sql`: Unique player names: renames existing duplicates (Filippo2), refuses taken names, `handle_available()` for the name box
@@ -85,6 +88,22 @@ Newest first. Each one is run once in Supabase → SQL Editor, after the ones be
 - `supabase-update-v1.2.0.sql`: Friend games: `friend_games` and `friend_moves` tables (no browser access) and the functions the `friend` Edge Function calls; Delete my data also ends or empties the player's friend games
 - `supabase-update-v1.0.sql`, `-v1.1.sql`: v1.0: only the Edge Function can save games. v1.1: puzzle results table, leaderboard view and streaks. v1.1.1: 3-second floor on solved times; hidden players left out of puzzle history. v1.1.3: private feedback table, 5 messages a day per browser
 - `supabase-update-v0.4.sql`, `-v0.5.sql`, `-v0.6.1.sql`: One-time database updates (v0.5 adds the players table and the secure save function; v0.6.1 checks that results match how the game ended, filters names on the server, and adds a `hidden` switch)
+
+## Maintainer notes: accounts (v1.5.0)
+
+Everything below runs in Supabase → SQL Editor. Nothing here is reachable from the game.
+
+**Helping a player who can't get back in.** Ask for the reference shown on the error screen and roughly when it happened. Look at `account_diag` around that time for the step and error type, then at the player's `account_events` and `player_secret_history`. If they still have a recovery code (current or past), the dispute steps below apply.
+
+**A disputed account link** (a `link_disputes` row; it is also copied into `feedback` with `where_from = 'dispute'`):
+
+1. Read the dispute, then the player's `account_events`, `player_secret_history` and `player_keys`.
+2. To stop credential changes while you look into it: `select admin_hold('<player_id>', now() + interval '7 days', 'reason');`. Play continues.
+3. Work out who held the code first: which code each side has (`code_version`), when each code was valid, which devices played the rated games before the link, and each device's first and last use.
+4. Email both contacts. Ask the reporter for things only the owner would know (recent opponents, rating, device).
+5. If the link was wrong: `select admin_unlink('<player_id>', 'reason');` then `select admin_restore_code('<player_id>', <history id the reporter holds>);`. The reporter's device plays again at once and can save the player to its own account.
+6. If the link was right: `select admin_release_hold('<player_id>');`, set `status = 'rejected'` and reply.
+7. Record the outcome in `link_disputes.resolution` (and `status = 'upheld'` or `'rejected'`).
 
 ## Tableau Public
 

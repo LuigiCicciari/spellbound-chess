@@ -4,10 +4,12 @@
   const { Game, typeOf, colorOf } = window.SBRules;
   const LEVELS = window.SBEngine.LEVELS;
   const $ = (id) => document.getElementById(id);
-  const store = {
+  // v1.5.0: the guarded store from account.js (a stale tab can't write a player's items); plain storage if it didn't load
+  const store = window.SBStore || {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } },
   };
+  const switchRecovered = window.SBSwitch ? window.SBSwitch.recover() : null;   // finish or undo a half-done profile switch
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
     : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
   const fmt = (n) => Math.round(n).toLocaleString('en-US');
@@ -59,7 +61,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.4.1');
+    worker = new Worker('engine.worker.js?v=1.5.0');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -522,6 +524,7 @@
       inFlight.add(gid);
       const r = await window.SBLadder.save(rec, profile.secret).finally(() => inFlight.delete(gid));
       if (r.error && r.transient) continue;          // keep it for the next visit
+      if (r.error && credentialRefused(r.error)) return;   // v1.5.0: signed out elsewhere: kept, parked with the profile
       pendDel(gid);
       if (!r.error) { sent++; lastRec = rec; }
     }
@@ -545,6 +548,7 @@
     inFlight.add(gid);
     const r = await window.SBLadder.save(rec, profile.secret).finally(() => inFlight.delete(gid));
     if (r.error) {
+      if (credentialRefused(r.error)) { $('saveNote').textContent = "This device was signed out, so this game can't be saved here."; return; }
       if (!r.transient) pendDel(gid);             // a refusal is final; a server or network hiccup is sent again next visit
       savedThisGame = false; $('saveBtn').disabled = false; $('saveBtn').textContent = 'Try again';
       $('saveNote').textContent = r.transient ? "Couldn't reach the leaderboard. Try again, or it will be sent on your next visit." : `Not saved: ${r.error}.`;
@@ -1124,7 +1128,9 @@
       $('nameHelp').textContent = simple ? simple.text : '3–16 letters, numbers or _. This is what other players see.';
       document.querySelectorAll('#nameOverlay details.recovery').forEach((d) => { d.hidden = !!simple; });
       const hasGames = !!(ladderData && ladderData.me);
-      $('recoveryCode').value = `${profile.player_id}.${profile.secret}`; $('recoveryInput').value = ''; $('recoveryNote').textContent = '';
+      $('recoveryCode').value = profile.cred === 'key' ? 'Saved to your account (see Account below)' : `${profile.player_id}.${profile.secret}`; $('recoveryInput').value = ''; $('recoveryNote').textContent = '';
+      $('copyCode').disabled = profile.cred === 'key';
+      if (typeof renderAccount === 'function') { acct.msg = null; renderAccount(); }
       $('startChoice').hidden = !!simple || hasGames || !!profile.start;
       document.querySelectorAll('input[name=start]').forEach((r) => { r.checked = Number(r.value) === (profile.start || 800); });
       $('nameForm').onsubmit = async (ev) => {
@@ -1157,12 +1163,17 @@
   /* v1.1.8: delete my data (app-store requirement). Server first (games, puzzles, feedback, player row), then
      everything this browser keeps, then a fresh start. A refusal or network error keeps everything as it was. */
   async function deleteMyData() {
+    if (profile.cred === 'key') {                     // v1.5.0: saved to an account: deleted there, with a new code
+      if (!window.SBAuth || !window.SBAuth.signedIn()) { toast('This player is saved to an account. Sign in from ✎ → Account to delete it.', 6000); return; }
+      return acctHighRisk('delete_account');
+    }
     const named = !!profile.handle;
     const ok = await confirmBox('Delete my data?', named
       ? `This removes ${profile.handle} from the leaderboards and deletes your rating, saved games, puzzle results and any feedback you sent, on the server and on this device. It can't be undone. If you use the same recovery code on another device, that device starts over too.`
       : "This deletes everything the game has saved on this device (settings, games, puzzle results) and any feedback you sent from it. It can't be undone.");
     if (!ok) return;
     const r = await window.SBLadder.deletePlayer(profile.player_id, profile.secret, store.get('spellbound.fbid', ''));
+    if (r.error && /saved_to_account/.test(r.error)) { toast('This player is saved to an account. Sign in from ✎ → Account to delete it.', 6000); return; }
     if (r.error) { toast(/not yours/.test(r.error) ? "This device's code doesn't match the leaderboard, so nothing was deleted. Email spellbound@cicciari.com and we'll remove it." : "Couldn't reach the server, so nothing was deleted. Try again in a moment."); return; }
     try { Object.keys(localStorage).filter((k) => k.startsWith('spellbound.')).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* storage blocked */ }
     track('data-deleted');
@@ -1178,15 +1189,448 @@
     try { await navigator.clipboard.writeText($('recoveryCode').value); $('recoveryNote').textContent = 'Copied. Keep it somewhere safe.'; }
     catch (e) { $('recoveryCode').select(); $('recoveryNote').textContent = 'Press Ctrl+C to copy.'; }
   };
-  $('useCode').onclick = () => {
+  /* ---------- accounts and cross-device recovery (v1.5.0) ----------
+     Optional: playing never needs it. Shown only with ?accounts=1 while it is being tested (remembered per browser;
+     ?accounts=0 turns it off). An account points at an existing player; nothing is merged or copied. Each device that
+     signs in gets its own key, which can be revoked without touching the others. */
+  if (/[?&]accounts=1/.test(location.search)) store.set('spellbound.accountsFlag', true);
+  if (/[?&]accounts=0/.test(location.search)) store.set('spellbound.accountsFlag', false);
+  const ACCOUNTS = !!store.get('spellbound.accountsFlag', false) && !!window.SBAuth;
+  const LINK = 'spellbound.link';                     // a link / restore / high-risk step on its way (resent after a lost answer)
+  const NOTICES_SEEN = 'spellbound.noticesSeen';
+  const acct = { stage: 'idle', email: '', status: null, msg: null, busy: false, choice: null, notices: [], noticeState: null };
+  const ACCT_TEXT = {
+    offline: ["Can't reach the server. Your game is safe on this device.", 'Try again'],
+    rate_limited: ['Too many codes asked for. Wait a minute, then try again.', 'Try again in a minute'],
+    code_invalid: ["That code didn't match, or it has expired.", 'Send a new code'],
+    code_expired: ['That code has expired.', 'Send a new code'],
+    email_not_delivered: ["The email didn't send. Check the address.", 'Edit the email'],
+    not_fresh: ["For your security, confirm it's you.", 'Send a new code'],
+    not_reverified: ["For your security, confirm it's you with a new code.", 'Send a new code'],
+    session_ended: ['You were signed out. Please sign in again.', 'Sign in'],
+    session_cut_off: ['This sign-in was ended from another device. Please sign in again.', 'Sign in'],
+    not_signed_in: ['Please sign in first.', 'Sign in'],
+    already_linked_other: ['This player is saved to a different account.', 'Use that account, or dispute'],
+    account_has_player: ['This account already has a player.', 'Switch to it, or cancel'],
+    recovery_invalid: ["That recovery code isn't current for this player.", 'Check the code'],
+    needs_name: ['Pick a leaderboard name first.', 'Pick a name'],
+    no_player: ['This account has no player yet.', 'Save a player to it'],
+    revoked: ['This device was signed out.', 'Sign in again'],
+    deleted: ['This player was deleted.', 'Start fresh'],
+    held: ['Account changes are paused while support reviews a report.', 'Contact support'],
+    expired: ['That request timed out.', 'Start again'],
+    saved_to_account: ['This player is saved to an account. Delete it from the Account section.', 'Sign in'],
+    auth_unavailable: ["Sign-in isn't available right now. You can keep playing.", 'Try later'],
+    bad_request: ['Something went wrong.', 'Try again'],
+    unknown: ['Something went wrong.', 'Try again'],
+  };
+  const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  async function sha256(text) { return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))); }
+  function deviceLabel() {
+    const ua = navigator.userAgent || '';
+    const b = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+    const o = /iPhone|iPad/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
+    return `${b}${o ? ' on ' + o : ''}${window.platform && window.platform() === 'tableau' ? ' (Tableau)' : ''}`.slice(0, 60);
+  }
+  function hasProgress() {
+    const r = rewards(), pend = store.get(PENDING, {}) || {}, rp = store.get(RW_PENDING, null);
+    return !!(profile.handle || r.earned > 0 || r.streak > 0 || Object.keys((r.extra && r.extra.b) || {}).length
+      || Object.keys(pend).length || (rp && (rp.runes || rp.extra || (rp.days && rp.days.length))) || store.get(RW_INFLIGHT, null));
+  }
+  const usesKey = () => profile.cred === 'key';
+  // a server refusal of this device's key: find out why, and if it was revoked, park everything and become a guest
+  let refusedChecking = false;
+  function credentialRefused(err) {
+    if (!usesKey() || !/belongs to another browser|not yours/.test(String(err || ''))) return false;
+    if (!refusedChecking) { refusedChecking = true; checkNotices(true).finally(() => { refusedChecking = false; }); }
+    return true;
+  }
+  async function becomeGuestAfterRevoke() {
+    track('device-revoked');
+    window.SBDiag.log('sign_out', 'succeeded', 'revoked', 0);
+    await window.SBSwitch.switchTo(null, { markRevoked: true });     // unsent games, saves and purchases stay parked
+    window.SBAuth.forget();
+    location.replace(location.pathname + '?signedout=1');
+  }
+  if (/[?&]signedout=1/.test(location.search)) {
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    setTimeout(() => toast('This device was signed out, so its player was put aside. Sign in again to bring it back.', 6000), 800);
+  }
+  if (switchRecovered === 'overwritten') setTimeout(() => toast('Another open Spellbound tab changed your profile. It was put back; please close the other tabs.', 7000), 800);
+
+  // notices about this player (links, new devices, replaced codes, disputes), and whether this device's credential still works
+  async function checkNotices(afterRefusal) {
+    if (!profile.handle && !profile.restored) return;
+    if (!window.SBLadder.isLiveConfigured()) return;
+    const r = await window.SBLadder.deviceCall('player_notices', { p_player_id: profile.player_id, p_secret: profile.secret });
+    if (!r || r.error) return;
+    acct.noticeState = r.state;
+    if (r.state === 'revoked' && usesKey()) { await becomeGuestAfterRevoke(); return; }
+    if (r.state === 'deleted') { if (afterRefusal) toast(ACCT_TEXT.deleted[0], 5000); return; }
+    if (r.state === 'replaced') {                 // this device's code was replaced elsewhere: no details, but a way to report
+      if (ACCOUNTS && store.get('spellbound.replacedSeen', null) !== profile.player_id) {
+        store.set('spellbound.replacedSeen', profile.player_id);
+        toast(`${profile.handle || 'This player'}'s backup code was replaced on another device. If that wasn't you, open ✎ → Account to report it.`, 8000);
+      }
+      if (!$('nameOverlay').hidden) renderAccount();
+      return;
+    }
+    const seen = store.get(NOTICES_SEEN, []) || [];
+    acct.notices = (r.notices || []).filter((n) => !seen.includes(n.id));
+    if (acct.notices.length) {
+      const n = acct.notices[0];
+      toast(noticeText(n) + ' Open ✎ to see it.', 7000);
+    }
+    if (!$('nameOverlay').hidden) renderAccount();
+  }
+  function noticeText(n) {
+    const d = n.detail || {}, when = new Date(n.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    const who = profile.handle || 'Your player';
+    if (n.kind === 'linked') return d.attempt ? `On ${when}, someone tried to save ${who} to another account.` : `${who} was saved to an account${d.email ? ' (' + d.email + ')' : ''} on ${when}${d.label ? ' from ' + d.label : ''}.`;
+    if (n.kind === 'new_device') return `A new device can now play ${who}${d.label ? ': ' + d.label : ''}, ${when}.`;
+    if (n.kind === 'code_replaced') return `${who}'s backup code was replaced on ${when}.`;
+    if (n.kind === 'devices_signed_out') return `Other devices were signed out of ${who} on ${when}.`;
+    if (n.kind === 'dispute_filed') return `Someone reported a problem with how ${who} was saved to an account (${when}). Support will review it.`;
+    if (n.kind === 'unlinked') return `${who} was removed from an account by support on ${when}.`;
+    return '';
+  }
+
+  // one account step with its pending / success / failure states in the panel
+  async function acctStep(op, pendingText, fn) {
+    acct.busy = true; acct.msg = { kind: 'pending', text: pendingText }; renderAccount();
+    const r = await window.SBDiag.step(op, fn);
+    acct.busy = false;
+    if (r && r.error) {
+      const cat = window.CATEGORIES.includes(r.error) ? r.error : window.category(r);
+      const [text, next] = ACCT_TEXT[cat] || ACCT_TEXT.unknown;
+      acct.msg = { kind: 'error', text, next, cat, ref: Date.now().toString(36).slice(-6).toUpperCase() };
+      if (['session_ended', 'session_cut_off', 'not_signed_in'].includes(cat)) { window.SBAuth.forget(); acct.stage = 'idle'; acct.status = null; }
+      renderAccount();
+      return null;
+    }
+    return r || { ok: true };
+  }
+  const say = (kind, text) => { acct.msg = { kind, text }; renderAccount(); };
+
+  async function acctSendCode(purpose) {
+    const email = ($('acctEmail') && $('acctEmail').value.trim()) || acct.email || (window.SBAuth.session() || {}).email || '';
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { say('error', 'Please enter your email address.'); return; }
+    acct.email = email;
+    const r = await acctStep('sign_in', `Sending a code to ${email}…`, () => window.SBAuth.startEmail(email));
+    if (!r) return;
+    acct.stage = 'code'; acct.codePurpose = purpose || 'sign_in';
+    say('ok', `We sent a 6-digit code to ${email}. It works for 10 minutes.`);
+    setTimeout(() => { if ($('acctCode')) $('acctCode').focus(); }, 50);
+  }
+  async function acctVerify() {
+    const code = ($('acctCode').value || '').replace(/\D/g, '');
+    if (code.length !== 6) { say('error', 'The code has 6 digits.'); return; }
+    const r = await acctStep('verify', 'Checking the code…', () => window.SBAuth.verifyEmail(acct.email, code));
+    if (!r) return;
+    acct.stage = 'idle';
+    if (acct.codePurpose && acct.codePurpose !== 'sign_in') { const purpose = acct.codePurpose; acct.codePurpose = null; await acctFinishHighRisk(purpose); return; }
+    if (acct.retryAfterCode) { const f = acct.retryAfterCode; acct.retryAfterCode = null; await f(); return; }
+    await acctAfterSignIn();
+  }
+
+  async function acctLoadStatus() {
+    const r = await window.SBLadder.accountCall('account_status', { p_key_id: profile.keyId || null });
+    if (r && r.error) {
+      if (['session_ended', 'session_cut_off', 'not_signed_in'].includes(r.error)) { window.SBAuth.forget(); acct.status = null; }
+      return r;
+    }
+    acct.status = r; return r;
+  }
+  // after a sign-in: decide what this device should do (section "Signing in when another profile exists")
+  async function acctAfterSignIn() {
+    const st = await acctLoadStatus();
+    if (!st || st.error) { const [text, next] = ACCT_TEXT[(st && st.error) || 'unknown']; acct.msg = { kind: 'error', text, next }; renderAccount(); return; }
+    const pending = store.get(LINK, null);
+    if (pending && pending.kind === 'link') { await acctLink(pending.method, pending.player_id, null, pending); return; }
+    if (pending && pending.kind === 'restore') { await acctRestore(pending); return; }
+    const theirs = st.player;
+    if (theirs && theirs.player_id === profile.player_id) {
+      if (usesKey() && (st.devices || []).some((d) => d.current)) { acct.choice = null; say('ok', `Signed in. ${theirs.handle} is saved to this account.`); return; }
+      await acctRestore(); return;
+    }
+    if (theirs) {
+      if (!hasProgress()) { await acctRestore(); return; }
+      acct.choice = 'switch'; renderAccount(); return;
+    }
+    acct.choice = profile.handle ? 'link_this' : hasProgress() ? 'name_first' : 'empty'; renderAccount();
+  }
+  function newKey() { return { key_id: uuid(), key_secret: randomHex(24) }; }
+
+  // link a player to this account. method 'this_device' (the secret on this device) or 'recovery_code' (a pasted code)
+  async function acctLink(method, playerId, recoverySecret, resend) {
+    const rec = resend || Object.assign({ kind: 'link', at: Date.now(), method, player_id: playerId, request_id: 'lk-' + randomHex(12), label: deviceLabel() }, newKey());
+    if (!resend) store.set(LINK, Object.assign({}, rec, { recovery: recoverySecret }));
+    const secret = resend ? resend.recovery : recoverySecret;
+    const r = await acctStep('link', method === 'this_device' ? `Saving ${profile.handle} to your account…` : 'Checking the recovery code…', async () =>
+      window.SBLadder.accountCall('account_link', { p_request_id: rec.request_id, p_player_id: rec.player_id, p_recovery_secret: secret,
+        p_key_id: rec.key_id, p_key_hash: await sha256(rec.key_secret), p_label: rec.label, p_method: rec.method }));
+    if (!r) {
+      if (acct.msg && ['recovery_invalid', 'already_linked_other', 'account_has_player', 'deleted', 'needs_name', 'held'].includes(acct.msg.cat)) store.set(LINK, null);
+      if (acct.msg && acct.msg.cat === 'not_fresh') acct.retryAfterCode = () => acctLink(rec.method, rec.player_id, null, store.get(LINK, null));
+      return;
+    }
+    await acctAdoptKey(r, rec, rec.player_id !== profile.player_id);
+    store.set(LINK, null);
+    track('account-linked');
+    say('ok', `${r.handle} is saved to your account. This device now has its own key.`);
+  }
+  async function acctRestore(resend) {
+    const rec = resend || Object.assign({ kind: 'restore', label: deviceLabel() }, newKey());
+    if (!resend) store.set(LINK, rec);
+    const r = await acctStep('restore', 'Loading your player…', async () =>
+      window.SBLadder.accountCall('account_restore', { p_key_id: rec.key_id, p_key_hash: await sha256(rec.key_secret), p_label: rec.label }));
+    if (!r) { if (acct.msg && acct.msg.cat === 'not_fresh') acct.retryAfterCode = () => acctRestore(store.get(LINK, null)); return; }
+    await acctAdoptKey(r, rec, r.player_id !== profile.player_id);
+    store.set(LINK, null);
+    track('account-restored');
+  }
+  // the device starts playing on its new key; a different player arrives through a guarded switch (this one is parked)
+  async function acctAdoptKey(r, rec, switching) {
+    if (!switching) {
+      Object.assign(profile, { secret: rec.key_secret, keyId: rec.key_id, cred: 'key', handle: r.handle || profile.handle, start: profile.start || r.start_rating || 800, restored: true });
+      store.set('spellbound.profile', profile);
+      return;
+    }
+    const parked = window.SBSwitch.parkedItems(r.player_id);
+    const items = parked ? Object.assign({}, parked) : {};
+    const base = parked && items['spellbound.profile'] ? JSON.parse(items['spellbound.profile']) : { player_id: r.player_id };
+    items['spellbound.profile'] = JSON.stringify(Object.assign(base, { player_id: r.player_id, secret: rec.key_secret, keyId: rec.key_id, cred: 'key',
+      handle: r.handle, start: r.start_rating || 800, restored: true }));
+    window.SBDiag.log('switch', 'started', null, 0);
+    await window.SBSwitch.switchTo({ player_id: r.player_id, items });
+    window.SBDiag.log('switch', 'succeeded', null, 0);
+    store.set(LINK, null);
+    location.replace(location.pathname + '?switched=1');
+  }
+  if (/[?&]switched=1/.test(location.search)) {
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    setTimeout(() => toast(`Welcome back${profile.handle ? ', ' + profile.handle : ''}. Your player is on this device.`, 4000), 800);
+  }
+
+  // high-risk steps: start, type a NEW code, then confirm (the server checks the code came after the request)
+  async function acctHighRisk(kind) {
+    const texts = {
+      new_backup_code: ['Make a new backup code?', 'Your old backup code stops working everywhere. Your signed-in devices keep playing.', 'Make new code'],
+      sign_out_others: ['Sign out every other device?', 'Every other device stops playing this player at once, and your backup code is replaced. Use this if a device was lost or stolen.', 'Sign out others'],
+      delete_account: ['Delete your account and player?', `This deletes ${profile.handle || 'your player'} — rating, games, puzzles, runes, embers, badges and purchases — and your account. It can't be undone.`, 'Delete everything'],
+    }[kind];
+    if (!(await confirmBox(texts[0], texts[1] + ' We will email you a code to confirm.', { yes: texts[2], no: 'Cancel' }))) return;
+    const r = await acctStep(kind === 'delete_account' ? 'delete' : kind, 'Starting…', () => window.SBLadder.accountCall('account_begin', { p_kind: kind }));
+    if (!r) return;
+    const newCode = kind === 'delete_account' ? null : randomHex(24);
+    store.set(LINK, { kind: 'action', player_id: profile.player_id, action_id: r.action_id, action: kind, request_id: 'ac-' + randomHex(10), new_code: newCode, keep: profile.keyId || null });
+    await acctSendCode(kind);
+  }
+  // refusals after which this request can never succeed; anything else (offline, timeout, not_fresh…) keeps the record,
+  // because the server may already have replaced the code: the new code must not be thrown away unseen
+  const ACTION_FINAL = ['expired', 'held', 'bad_request', 'no_player'];
+  const confirmArgs = async (rec) => ({ p_action_id: rec.action_id, p_request_id: rec.request_id,
+    p_new_recovery_hash: rec.new_code ? await sha256(rec.new_code) : null, p_keep_key_id: rec.keep });
+  async function acctFinishHighRisk(kind) {
+    const rec = store.get(LINK, null); if (!rec || rec.kind !== 'action') return;
+    const op = kind === 'delete_account' ? 'delete' : kind;
+    const r = await acctStep(op, kind === 'delete_account' ? 'Deleting…' : 'Working…', async () =>
+      window.SBLadder.accountCall('account_confirm', await confirmArgs(rec)));
+    if (!r) { if (acct.msg && ACTION_FINAL.includes(acct.msg.cat)) store.set(LINK, null); return; }
+    return acctApplyHighRisk(kind, rec);
+  }
+  // on start: a step whose answer was lost is asked again; the server answers a confirmed step with its stored result
+  async function acctResumeAction(rec) {
+    if (rec.player_id && rec.player_id !== profile.player_id) return;
+    const r = await window.SBLadder.accountCall('account_confirm', await confirmArgs(rec));
+    if (r && r.ok) return acctApplyHighRisk(rec.action, rec);
+    if (r && ACTION_FINAL.includes(r.error)) store.set(LINK, null);
+  }
+  async function acctApplyHighRisk(kind, rec) {
+    if (kind === 'delete_account') {
+      store.set(LINK, null);
+      await window.SBSwitch.switchTo(null, { discardOutgoing: true });
+      window.SBAuth.forget(); track('data-deleted');
+      location.replace(location.pathname + '?deleted=1'); return;
+    }
+    if (kind === 'sign_out_others') {
+      say('pending', 'Other devices are signed out. Finishing up…');
+      try { await window.SBAuth.signOut('others'); await window.SBLadder.accountCall('account_action_done', { p_action_id: rec.action_id, p_step: 'auth_signout' }); }
+      catch (e) { store.set('spellbound.authSignoutPending', rec.action_id); }   // retried on the next start; keys are already revoked
+    }
+    acct.newCode = `${profile.player_id}.${rec.new_code}`;
+    store.set(LINK, { kind: 'new_code', player_id: profile.player_id, code: acct.newCode });   // kept until "I saved it"
+    say('ok', kind === 'sign_out_others' ? 'Every other device is signed out.' : 'Your new backup code is ready.');
+    acctLoadStatus().then(renderAccount);
+  }
+  async function retryAuthSignout() {
+    const id = store.get('spellbound.authSignoutPending', null); if (!id || !window.SBAuth.signedIn()) return;
+    try { await window.SBAuth.signOut('others'); await window.SBLadder.accountCall('account_action_done', { p_action_id: id, p_step: 'auth_signout' }); store.set('spellbound.authSignoutPending', null); }
+    catch (e) { /* next start */ }
+  }
+
+  async function acctRevoke(keyId) {
+    const r = await acctStep('revoke', 'Signing that device out…', () => window.SBLadder.accountCall('account_revoke_key', { p_key_id: keyId }));
+    if (!r) { if (acct.msg && acct.msg.cat === 'not_fresh') acct.retryAfterCode = () => acctRevoke(keyId); return; }
+    say('ok', 'That device is signed out.'); acctLoadStatus().then(renderAccount);
+  }
+  async function acctSignOut() {
+    say('pending', 'Saving anything not yet sent…');
+    await flushPending(false); await syncRewards();
+    const left = Object.keys(store.get(PENDING, {}) || {}).length, rp = store.get(RW_PENDING, null), fl = store.get(RW_INFLIGHT, null);
+    if ((left || fl || (rp && (rp.runes || rp.extra))) &&
+        !(await confirmBox('Some progress isn’t saved yet', `${left ? left + ' game(s) and ' : ''}some runes haven't reached the server. If you sign out now, they stay on this device only, put aside with this player.`, { yes: 'Sign out anyway', no: 'Wait' }))) { say('ok', 'Still signed in.'); return; }
+    await acctStep('sign_out', 'Signing out…', async () => {
+      if (usesKey()) await window.SBLadder.deviceCall('device_sign_out', { p_player_id: profile.player_id, p_key_secret: profile.secret });
+      await window.SBAuth.signOut('local'); return { ok: true };
+    });
+    await window.SBSwitch.switchTo(null, { discardOutgoing: !(left || fl || (rp && (rp.runes || rp.extra))) });
+    location.replace(location.pathname + '?signedout=0');
+  }
+  async function acctDispute() {
+    const contact = ($('dispContact').value || '').trim(), note = ($('dispNote').value || '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact)) { say('error', 'Please enter an email we can reply to.'); return; }
+    const r = await acctStep('dispute', 'Sending your report…', () => window.SBLadder.deviceCall('link_dispute', { p_player_id: profile.player_id, p_secret: profile.secret, p_contact: contact, p_note: note }));
+    if (!r) return;
+    acct.disputeOpen = false; say('ok', 'Thanks. Your report was sent to support, and the account holder was told. Keep your recovery code.');
+  }
+  function acctSupport() {
+    const ref = acct.msg && acct.msg.ref;
+    $('nameCancel').click();
+    openFeedback('account');
+    $('fbText').value = `Account recovery${ref ? ' (reference ' + ref + ')' : ''}: `;
+  }
+
+  function renderAccount() {
+    const box = $('accountBox'); if (!box) return;
+    box.hidden = !ACCOUNTS;
+    if (!ACCOUNTS) return;
+    const panel = $('accountPanel'), s = window.SBAuth.session(), st = acct.status;
+    const m = acct.msg;
+    let h = '';
+    if (acct.noticeState === 'replaced') {
+      h += `<div class="acct-notices"><div class="acct-notice">This device's backup code for ${esc(profile.handle || 'this player')} was replaced on another device, so it can't save progress here any more. If that wasn't you, <button type="button" class="link" data-acct="dispute">report it</button> and keep this code.</div></div>`;
+    }
+    if (acct.notices.length) {
+      h += '<div class="acct-notices">' + acct.notices.map((n) => `<div class="acct-notice">${esc(noticeText(n))}${n.kind === 'linked' && !n.detail.attempt ? ' <button type="button" class="link" data-acct="dispute">Not you? Report it</button>' : ''} <button type="button" class="link" data-acct="seen" data-id="${n.id}">Dismiss</button></div>`).join('') + '</div>';
+    }
+    if (acct.disputeOpen) {
+      h += `<div class="acct-form"><p class="small">Tell support how to reach you. Your recovery code stays on this device; keep it.</p>
+        <input id="dispContact" type="email" placeholder="Your email" autocomplete="email"><textarea id="dispNote" rows="2" maxlength="1000" placeholder="What happened? (optional)"></textarea>
+        <div class="acct-row"><button type="button" class="btn" data-acct="dispute-send">Send report</button><button type="button" class="link" data-acct="dispute-cancel">Cancel</button></div></div>`;
+    }
+    if (!window.SBAuth.available()) h += '<p class="small">Sign-in isn’t available here. You can keep playing as a guest.</p>';
+    else if (!s && acct.stage !== 'code') {
+      h += `<p class="small">Save your player to an account so it follows you to any browser or device. Optional: you can always play without one.</p>
+        <div class="acct-row"><input id="acctEmail" type="email" placeholder="you@example.com" autocomplete="email" value="${esc(acct.email)}"><button type="button" class="btn" data-acct="send" ${acct.busy ? 'disabled' : ''}>Email me a code</button></div>`;
+    } else if (acct.stage === 'code') {
+      h += `<div class="acct-row"><input id="acctCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="6-digit code"><button type="button" class="btn" data-acct="verify" ${acct.busy ? 'disabled' : ''}>${acct.codePurpose && acct.codePurpose !== 'sign_in' ? 'Confirm' : 'Sign in'}</button></div>
+        <div class="acct-row small"><button type="button" class="link" data-acct="resend">Send a new code</button><button type="button" class="link" data-acct="cancel">Cancel</button></div>`;
+    } else {
+      h += `<p class="small">Signed in as <b>${esc(s.email || '')}</b>.</p>`;
+      if (acct.choice === 'switch' && st && st.player) {
+        h += `<div class="acct-form"><p class="small">Your account's player is <b>${esc(st.player.handle)}</b>. This device has ${esc(profile.handle || 'a guest')} with progress. Switch, and that one is put aside on this device (nothing is lost or merged).</p>
+          ${usesKey() ? '' : `<p class="small">Its recovery code, to keep: <code class="acct-code">${esc(profile.player_id + '.' + profile.secret)}</code></p>`}
+          <div class="acct-row"><button type="button" class="btn" data-acct="do-switch">Switch to ${esc(st.player.handle)}</button><button type="button" class="link" data-acct="cancel-signin">Cancel</button></div></div>`;
+      } else if (acct.choice === 'link_this') {
+        h += `<div class="acct-form"><p class="small">Save <b>${esc(profile.handle)}</b> to this account? Its rating, games, friends, runes and everything else stay as they are.</p>
+          <div class="acct-row"><button type="button" class="btn" data-acct="link-this">Save ${esc(profile.handle)}</button><button type="button" class="link" data-acct="show-code">I have a recovery code</button><button type="button" class="link" data-acct="cancel-signin">Cancel</button></div></div>`;
+      } else if (acct.choice === 'name_first' || acct.choice === 'empty') {
+        h += `<div class="acct-form"><p class="small">${acct.choice === 'name_first' ? 'Pick a leaderboard name to save this progress to your account, or use a recovery code from another device.' : 'Use a recovery code from another device, or pick a name to start a new player.'}</p>
+          <div class="acct-row"><button type="button" class="btn" data-acct="name-first">Pick a name</button><button type="button" class="link" data-acct="show-code">I have a recovery code</button><button type="button" class="link" data-acct="cancel-signin">Cancel</button></div></div>`;
+      } else if (acct.choice === 'code') {
+        h += `<div class="acct-form"><div class="acct-row"><input id="acctRecovery" placeholder="Paste a recovery code" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-acct="link-code">Use code</button></div></div>`;
+      }
+      if (st && st.player && st.player.player_id === profile.player_id && !acct.choice) {
+        h += `<p class="small"><b>${esc(st.player.handle)}</b> is saved to this account.${st.hold ? ' Account changes are paused while support reviews a report.' : ''}</p>`;
+        h += '<div class="friend-head">DEVICES</div><ul class="acct-devices">' + (st.devices || []).map((d) => `<li>${esc(d.label || 'A device')}${d.current ? ' <b>(this one)</b>' : ''}<span class="small"> · last used ${new Date(d.last_used_at).toLocaleDateString()}</span>${d.current ? '' : ` <button type="button" class="link" data-acct="revoke" data-key="${d.key_id}">Sign out</button>`}</li>`).join('') + '</ul>';
+        h += `<div class="acct-row wrap"><button type="button" class="btn" data-acct="new-code">New backup code</button><button type="button" class="btn" data-acct="others">Sign out other devices</button></div>`;
+        if (acct.newCode) h += `<p class="small">New backup code (keep it safe; your old one no longer works): <code class="acct-code">${esc(acct.newCode)}</code> <button type="button" class="link" data-acct="code-saved">I saved it</button></p>`;
+      }
+      h += `<div class="acct-row wrap"><button type="button" class="link" data-acct="signout">Sign out of this device</button>${st && st.player ? '<button type="button" class="link danger" data-acct="delete">Delete account…</button>' : ''}</div>`;
+    }
+    const parked = window.SBSwitch.parked().filter((p) => p.player_id !== profile.player_id);
+    if (parked.length) {
+      h += '<div class="friend-head">PUT ASIDE ON THIS DEVICE</div><ul class="acct-devices">' + parked.map((p) => `<li>${esc(p.handle || 'Guest')}${p.revoked ? ' <span class="small">(signed out; sign in to bring it back)</span>' : ''} <button type="button" class="link" data-acct="unpark" data-pid="${p.player_id}">Switch to it</button> <button type="button" class="link" data-acct="remove-parked" data-pid="${p.player_id}">Remove…</button></li>`).join('') + '</ul>';
+    }
+    if (m) h += `<div class="acct-msg ${m.kind}" role="status">${m.kind === 'pending' ? '<span class="spinner" aria-hidden="true"></span> ' : ''}${esc(m.text)}${m.next ? ' <span class="small">' + esc(m.next) + '.</span>' : ''}${m.kind === 'error' && s && ['not_fresh', 'not_reverified', 'code_invalid', 'code_expired'].includes(m.cat) && acct.stage !== 'code' ? ' <button type="button" class="btn" data-acct="reconfirm">Send a new code</button>' : ''}${m.kind === 'error' ? ` <button type="button" class="link" data-acct="support">Can't get back in?</button>${m.ref ? ' <span class="small">Ref ' + esc(m.ref) + '</span>' : ''}` : ''}</div>`;
+    panel.innerHTML = h;
+  }
+  if ($('accountPanel')) $('accountPanel').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-acct]'); if (!b || acct.busy) return;
+    const a = b.dataset.acct;
+    if (a === 'send' || a === 'resend') return acctSendCode(acct.codePurpose || 'sign_in');
+    if (a === 'verify') return acctVerify();
+    if (a === 'reconfirm') return acctSendCode('sign_in');            // then the remembered step runs (retryAfterCode)
+    if (a === 'cancel') { acct.stage = 'idle'; acct.codePurpose = null; acct.msg = null; return renderAccount(); }
+    if (a === 'cancel-signin') { acct.choice = null; await window.SBAuth.signOut('local'); acct.status = null; return say('ok', 'Signed out. Nothing changed on this device.'); }
+    if (a === 'link-this') return acctLink('this_device', profile.player_id, profile.secret);
+    if (a === 'show-code') { acct.choice = 'code'; return renderAccount(); }
+    if (a === 'link-code') {
+      const mm = /^([0-9a-f-]{36})\.([0-9a-f]{24,})$/i.exec(($('acctRecovery').value || '').trim());
+      if (!mm) return say('error', "That doesn't look like a recovery code.");
+      if (mm[1].toLowerCase() !== profile.player_id && hasProgress() &&
+          !(await confirmBox('Put this profile aside?', `${profile.handle || 'This guest'} will be put aside on this device (nothing is lost or merged), and the player from the code will be loaded.`, { yes: 'Continue', no: 'Cancel' }))) return;
+      return acctLink('recovery_code', mm[1].toLowerCase(), mm[2].toLowerCase());
+    }
+    if (a === 'name-first') { acct.choice = null; const ok = await askName(); if (ok) { acct.choice = 'link_this'; renderAccount(); $('nameOverlay').hidden = false; } return; }
+    if (a === 'do-switch') { acct.choice = null; return acctRestore(); }
+    if (a === 'revoke') return acctRevoke(b.dataset.key);
+    if (a === 'new-code') return acctHighRisk('new_backup_code');
+    if (a === 'others') return acctHighRisk('sign_out_others');
+    if (a === 'delete') return acctHighRisk('delete_account');
+    if (a === 'signout') return acctSignOut();
+    if (a === 'support') return acctSupport();
+    if (a === 'dispute') { acct.disputeOpen = true; return renderAccount(); }
+    if (a === 'dispute-cancel') { acct.disputeOpen = false; return renderAccount(); }
+    if (a === 'dispute-send') return acctDispute();
+    if (a === 'seen') { const seen = store.get(NOTICES_SEEN, []) || []; seen.push(Number(b.dataset.id)); store.set(NOTICES_SEEN, seen.slice(-200)); acct.notices = acct.notices.filter((n) => n.id !== Number(b.dataset.id)); return renderAccount(); }
+    if (a === 'unpark') {
+      if (hasProgress() && !(await confirmBox('Switch profiles?', `${profile.handle || 'This guest'} will be put aside, and the other profile loaded.`, { yes: 'Switch', no: 'Cancel' }))) return;
+      await window.SBSwitch.switchTo({ player_id: b.dataset.pid }); location.replace(location.pathname + '?switched=1'); return;
+    }
+    if (a === 'code-saved') { const l = store.get(LINK, null); if (l && l.kind === 'new_code') store.set(LINK, null); acct.newCode = null; return renderAccount(); }
+    if (a === 'remove-parked') {
+      const items = window.SBSwitch.parkedItems(b.dataset.pid) || {}, p = items['spellbound.profile'] ? JSON.parse(items['spellbound.profile']) : {};
+      const code = p.cred === 'key' ? '' : ` Its recovery code: ${b.dataset.pid}.${p.secret || ''}`;
+      if (!(await confirmBox('Remove this profile from this device?', `${p.handle || 'This guest'} will be removed from this device only.${code}`, { yes: 'Remove', no: 'Keep' }))) return;
+      window.SBSwitch.remove(b.dataset.pid); return renderAccount();
+    }
+  });
+  // a link or restore whose answer was lost is finished on the next start; then notices and the Auth sign-out retry
+  setTimeout(() => {
+    if (ACCOUNTS && window.SBAuth.signedIn()) {
+      let pend = store.get(LINK, null);
+      // an unfinished link holds a pasted recovery code: don't keep it for more than a day (a retry from the start is safe)
+      if (pend && pend.kind === 'link' && !(Date.now() - (pend.at || 0) < 86400000)) { store.set(LINK, null); pend = null; }
+      if (pend && (pend.kind === 'link' || pend.kind === 'restore')) acctAfterSignIn();
+      else {
+        if (pend && pend.kind === 'action') acctResumeAction(pend);
+        acctLoadStatus().then(() => { if (!$('nameOverlay').hidden) renderAccount(); });
+      }
+      retryAuthSignout();
+    }
+    const nc = store.get(LINK, null);
+    if (ACCOUNTS && nc && nc.kind === 'new_code' && nc.player_id === profile.player_id) {
+      acct.newCode = nc.code; toast('Your new backup code is waiting in ✎ → Account. Save it somewhere safe.', 7000);
+    }
+    checkNotices(false);
+  }, 1500);
+
+  // "Use code" (recovery code on a new device): a profile with progress is put aside first, never overwritten
+  $('useCode').onclick = async () => {
     const v = $('recoveryInput').value.trim();
     const mm = /^([0-9a-f-]{36})\.([0-9a-f]{24,})$/i.exec(v);
     if (!mm) { $('recoveryNote').textContent = "That doesn't look like a recovery code."; return; }
-    profile.player_id = mm[1].toLowerCase(); profile.secret = mm[2].toLowerCase(); profile.start = profile.start || 800; profile.restored = true;
-    store.set('spellbound.profile', profile);
-    $('recoveryNote').textContent = 'Restored. Loading your rating, runes and streak…';
-    syncRewards();
-    refreshLadder().then(() => { if (ladderData && ladderData.me) { $('startChoice').hidden = true; } });
+    const pid = mm[1].toLowerCase(), secret = mm[2].toLowerCase();
+    if (pid === profile.player_id) { $('recoveryNote').textContent = 'That code is for the player already on this device.'; return; }
+    if (hasProgress() && !(await confirmBox('Put this profile aside?', `${profile.handle || 'This guest'} has progress on this device. It will be put aside (nothing is lost or merged), and the player from the code will be loaded. You can switch back from ✎ → Account.`, { yes: 'Load the code', no: 'Cancel' }))) return;
+    const parked = window.SBSwitch ? window.SBSwitch.parkedItems(pid) : null;
+    const items = parked ? Object.assign({}, parked) : {};
+    items['spellbound.profile'] = JSON.stringify({ player_id: pid, secret, cred: 'recovery', start: profile.start || 800, restored: true, handle: '' });
+    if (window.SBSwitch) { await window.SBSwitch.switchTo({ player_id: pid, items }); location.replace(location.pathname + '?switched=1'); return; }
+    profile.player_id = pid; profile.secret = secret; profile.start = profile.start || 800; profile.restored = true;
+    store.set('spellbound.profile', profile); syncRewards(); refreshLadder();
   };
 
   /* ---------- rating tile + ladder ---------- */
@@ -1840,6 +2284,7 @@
     const res = await window.SBLadder.rewardsSync(profile, fl && fl.init, fl && fl.delta, fl && fl.txn);
     rwBusy = false;
     if (res && res.error) {
+      if (credentialRefused(res.error)) return false;   // v1.5.0: kept in flight; parked with the profile
       if (fl && !res.transient) {                      // refused: nothing was saved, so it waits with the rest
         store.set(RW_INFLIGHT, null);
         if (fl.pend) rwAddBack(fl.pend);
