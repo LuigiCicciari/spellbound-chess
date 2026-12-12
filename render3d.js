@@ -314,6 +314,22 @@ export function create(container) {
   mesh(new THREE.BoxGeometry(40, 0.1, 40), new THREE.MeshStandardMaterial({ color: 0x8a847a, roughness: 0.95, map: floorTex }), 0, -0.42, 0, boardG);
   const lightTile = new THREE.MeshStandardMaterial({ color: 0xB9B3A5, roughness: 0.9, map: stoneTexture('#c7c1b3', 'rgba(90,80,70,0.25)', 21) });
   const darkTile = new THREE.MeshStandardMaterial({ color: 0x5E5A55, roughness: 0.85, map: stoneTexture('#8a857e', 'rgba(20,20,20,0.35)', 34) });
+  /* v1.4.1: stone styles and boards from the rune shop. Looks only: the same shapes, sizes, rune colours and hit areas;
+     only the stone colour, its grain and the trim change, and white stays light, black stays dark. Each player sees
+     their own choice. t = { w, b, light, dark } with { color, tex, vein, trim }; anything missing = the classic look. */
+  const CLASSIC = { w: { color: 0xE8E2D4, tex: '#e8e2d4', vein: 'rgba(120,110,95,0.35)', trim: 0xb0a387 },
+    b: { color: 0x5a5866, tex: '#c8c6d0', vein: 'rgba(40,40,55,0.4)', trim: 0x3a3944 },
+    light: { color: 0xB9B3A5, tex: '#c7c1b3', vein: 'rgba(90,80,70,0.25)' }, dark: { color: 0x5E5A55, tex: '#8a857e', vein: 'rgba(20,20,20,0.35)' } };
+  let themeKey = '';
+  function setTheme(t) {
+    t = t || {};
+    const key = JSON.stringify(t); if (key === themeKey) return; themeKey = key;
+    const paint = (mat, look, seed) => { const old = mat.map; mat.color.setHex(look.color); mat.map = stoneTexture(look.tex, look.vein, seed); mat.needsUpdate = true; if (old) old.dispose(); };
+    const w = t.w || CLASSIC.w, b = t.b || CLASSIC.b;
+    paint(MAT.w.stone, w, 7); MAT.w.trim.color.setHex(w.trim);
+    paint(MAT.b.stone, b, 13); MAT.b.trim.color.setHex(b.trim);
+    paint(lightTile, t.light || CLASSIC.light, 21); paint(darkTile, t.dark || CLASSIC.dark, 34);
+  }
   const tileGeo = new THREE.BoxGeometry(0.985, 0.08, 0.985);
   for (let s = 0; s < 64; s++) {
     const r = s >> 3, c = s & 7;
@@ -1144,7 +1160,7 @@ export function create(container) {
   }
 
   return {
-    el, is3D: true, setPosition, setOrientation, setView, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging,
+    el, is3D: true, setTheme, setPosition, setOrientation, setView, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging,
     lift, relax, animateMove, topple, surrender, bow, pulseCheck, checkGuard, setThinking, showArrow,
     shake(sq) { const o = pieceAt.get(sq); if (o && !reducedMotion()) return hesitate(o); },
     flare, intro, setTurn, setAlert, thunder, groundSquareFromEvent, piecesUnderPointer, noticeThreats, setCinematic, lastHitHeight: () => lastHitY, setSpeed(f) { speed = f; }, get orientation() { return orient; }, get view() { return view; },

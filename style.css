@@ -114,8 +114,8 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 .pc.lifted .pose { translate: 0 -6px; }
 .pc.lifted .shadow { transform: scale(1.15); opacity: .55; }
 .pc .shadow { fill: #000; opacity: .35; transform-box: fill-box; transform-origin: center; transition: transform .12s, opacity .12s; }
-.pc.w .body { fill: #E8E2D4; stroke: #2B2A2F; stroke-width: 2; stroke-linejoin: round; }
-.pc.b .body { fill: #24232A; stroke: #D8D2C4; stroke-width: 2; stroke-linejoin: round; }
+.pc.w .body { fill: var(--pc-w, #E8E2D4); stroke: var(--pc-wl, #2B2A2F); stroke-width: 2; stroke-linejoin: round; }
+.pc.b .body { fill: var(--pc-b, #24232A); stroke: var(--pc-bl, #D8D2C4); stroke-width: 2; stroke-linejoin: round; }
 .pc .facet { fill: #000; opacity: .16; pointer-events: none; }
 .pc.b .facet { fill: #fff; opacity: .06; }
 .pc .seam { fill: none; stroke-width: 1.2; opacity: .5; }
@@ -504,3 +504,14 @@ body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, 
 .badge b { font-size: 12px; }
 .badge .small { font-size: 11px; }
 .reward-notes { white-space: pre-line; margin-top: 4px; font-size: 13px; }
+
+/* v1.4.1 rune shop */
+.shop-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 10px; }
+.shop-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.shop-item .sw { display: inline-flex; gap: 3px; flex: none; width: 46px; justify-content: center; align-items: center; }
+.shop-item .si { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 14px; }
+.shop-item .si .small { font-size: 12px; }
+.shop-item .btn { flex: none; padding: 4px 9px; font-size: 12px; white-space: nowrap; }
+.sw-stone { width: 18px; height: 22px; border-radius: 9px 9px 4px 4px; border: 2px solid; display: inline-block; }
+.sw-board { width: 30px; height: 30px; border-radius: 4px; display: inline-block; background-size: 50% 50% !important; border: 1px solid var(--line); }
+.dialog.shop { max-height: calc(100dvh - 24px); overflow-y: auto; }

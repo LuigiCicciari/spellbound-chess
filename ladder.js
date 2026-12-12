@@ -84,9 +84,14 @@
     // New publishable keys (sb_publishable_...) go in the apikey header only.
     // Older "anon" keys are JWTs (eyJ...) and also go in Authorization.
     if (key.startsWith('eyJ')) headers.Authorization = `Bearer ${key}`;
-    const res = await fetch(`${c.supabaseUrl.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')}/rest/v1/${path}`, Object.assign({}, init, {
-      headers: Object.assign(headers, (init || {}).headers),
-    }));
+    // v1.4.1: give up after 20 s (a hung request would otherwise hold up reward saves until a reload)
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, timer = ac && setTimeout(() => ac.abort(), 20000);
+    let res;
+    try {
+      res = await fetch(`${c.supabaseUrl.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')}/rest/v1/${path}`, Object.assign({}, init, {
+        headers: Object.assign(headers, (init || {}).headers), signal: ac ? ac.signal : undefined,
+      }));
+    } finally { if (timer) clearTimeout(timer); }
     if (!res.ok) {
       let msg = `Supabase ${res.status}`;
       try { const j = await res.json(); if (j && j.message) msg = j.message; } catch (e) { /* ignore */ }
@@ -252,15 +257,27 @@
   /* ---------- rewards saved online (v1.3.1) ----------
      Sends this browser's first full state (init) or what changed since its last save (delta); returns the
      account's whole state, or { error, transient } (transient = couldn't reach it or busy: try again later). */
-  async function rewardsSync(profile, init, delta) {
+  // v1.4.1: txn = this save's ID. The database accepts each ID once, so resending after a lost answer can't count it twice.
+  const myTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } };
+  async function rewardsSync(profile, init, delta, txn) {
     if (!live()) return { error: 'offline', transient: true };
     try {
       return await rest('rpc/rewards_sync', { method: 'POST', body: JSON.stringify({
         p_player_id: profile.player_id, p_secret: profile.secret, p_handle: profile.handle || null,
-        p_start_rating: profile.start || 800, p_init: init || null, p_delta: delta || null }) });
+        p_start_rating: profile.start || 800, p_init: init || null, p_delta: delta || null, p_txn: txn || null, p_tz: myTz() }) });
     } catch (e) {
       const msg = e.message || 'network error';
       return { error: msg, transient: !e.status || e.status >= 500 || /busy/.test(msg) || e.status === 404 };
+    }
+  }
+  // v1.4.1: buy from the rune shop. The database checks the price and the balance and charges once per txn.
+  async function rewardsBuy(profile, txn, item) {
+    if (!live()) return { error: 'offline', transient: true };
+    try {
+      return await rest('rpc/rewards_buy', { method: 'POST', body: JSON.stringify({
+        p_player_id: profile.player_id, p_secret: profile.secret, p_txn: txn, p_item: item }) });
+    } catch (e) {
+      return { error: e.message || 'network error', transient: !e.status || e.status >= 500 || e.status === 404 };
     }
   }
 
@@ -316,7 +333,7 @@
     } catch (e) { return { error: e.message || 'network error' }; }
   }
 
-  const api = { verify, compute, preview, board, levelBoard, save, rename, feedback, deletePlayer, rewardsSync, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
+  const api = { verify, compute, preview, board, levelBoard, save, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SBLadder = api;
 })(typeof window !== 'undefined' ? window : this);

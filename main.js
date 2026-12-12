@@ -59,7 +59,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.4.0');
+    worker = new Worker('engine.worker.js?v=1.4.1');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -1743,6 +1743,7 @@
     else if (!$('helpOverlay').hidden) $('helpClose').click();
     else if (!$('friendOverlay').hidden) $('friendOverlay').hidden = true;
     else if (!$('questOverlay').hidden) $('questOverlay').hidden = true;
+    else if (!$('shopOverlay').hidden) $('shopOverlay').hidden = true;
     else if (!$('reportOverlay').hidden) $('reportClose').click();
     else if (!$('reviewBar').hidden) endReview(true);
     else if (!$('promo').hidden && promoResolve) promoResolve(null);
@@ -1813,40 +1814,60 @@
     store.set(RW_PENDING, p);
     syncRewards();
   }
-  async function syncRewards(fetchOnly) {
-    if (!rwOnline()) return;
-    if (rwBusy) { rwAgain = true; return; }
-    const r = rewards(), pid = profile.player_id;
-    const first = r.syncedFor !== pid;
-    const pend = store.get(RW_PENDING, null);
-    const hasPend = !!(pend && (pend.runes || pend.earned || pend.shields || pend.days.length || pend.bonusDay || pend.extra));
-    if (!first && !hasPend && fetchOnly && Date.now() - rwLastFetch < 60000) return;
+  /* v1.4.1: a save is "in flight" until the server answers. It keeps its ID (txn) in this browser, so after a lost
+     answer, a closed tab or a crash it is sent again with the same ID, and the server counts it once. Runes earned
+     meanwhile wait in pending for the next save; an in-flight save is never put back into pending (that was the
+     v1.3.1–v1.4.0 double-count). */
+  const RW_INFLIGHT = 'spellbound.rewardsInflight', RW_BUYING = 'spellbound.rewardsBuying';
+  const newTxn = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+  const hasPending = (p) => !!(p && (p.runes || p.earned || p.shields || (p.days && p.days.length) || p.bonusDay || p.extra));
+  let rwCapWarned = '';
+  // returns true when this browser and the server agree (nothing left to send), false when it couldn't save
+  async function syncRewards(fetchOnly, force) {
+    if (!rwOnline()) return false;
+    if (rwBusy) { rwAgain = true; return false; }
+    const pid = profile.player_id;
+    let fl = store.get(RW_INFLIGHT, null);
+    if (fl && fl.pid !== pid) { fl = null; store.set(RW_INFLIGHT, null); }   // another player's save (switched with a recovery code)
+    if (!fl) {
+      const r = rewards(), pend = store.get(RW_PENDING, null);
+      if (r.syncedFor !== pid) fl = { pid, txn: newTxn(), init: { runes: r.runes, earned: r.earned, streak: r.streak, best: r.best, lastDay: r.lastDay, shields: r.shields, bonusDay: r.bonusDay, extra: r.extra || {} } };
+      else if (hasPending(pend)) fl = { pid, txn: newTxn(), delta: Object.assign({}, pend, { extra: pend.extra ? (r.extra || {}) : undefined }), pend };
+      else if (fetchOnly && !force && Date.now() - rwLastFetch < 60000) return true;
+      if (fl) { store.set(RW_INFLIGHT, fl); store.set(RW_PENDING, null); }   // the first save's init already holds everything
+    }
     rwBusy = true;
-    store.set(RW_PENDING, null);                      // claimed; put back if the save doesn't go through
-    const init = first ? { runes: r.runes, earned: r.earned, streak: r.streak, best: r.best, lastDay: r.lastDay, shields: r.shields, bonusDay: r.bonusDay, extra: r.extra || {} } : null;
-    const delta = !first && hasPend ? Object.assign({}, pend, { extra: pend.extra ? (r.extra || {}) : undefined }) : null;
-    const res = await window.SBLadder.rewardsSync(profile, init, delta);
+    const res = await window.SBLadder.rewardsSync(profile, fl && fl.init, fl && fl.delta, fl && fl.txn);
     rwBusy = false;
-    if (res.error) {
-      if (!first && hasPend && res.transient) rwAddBack(pend);
-      if (!first && hasPend && /name is taken/.test(res.error)) rwAddBack(pend);
+    if (res && res.error) {
+      if (fl && !res.transient) {                      // refused: nothing was saved, so it waits with the rest
+        store.set(RW_INFLIGHT, null);
+        if (fl.pend) rwAddBack(fl.pend);
+      }
       if (/name is taken/.test(res.error) && !rwNameWarned) {   // v1.3.2: a name kept only in this browser, now someone else's
         rwNameWarned = true;
         toast(`Another player already has the name ${profile.handle}. Pick a new one with ✎ to save your runes and streak online.`, 7000);
       }
-      if (res.transient && !rwRetry) rwRetry = setTimeout(() => { rwRetry = null; syncRewards(); }, /busy/.test(res.error) ? 3000 : 60000);
-      return;
+      if (res.transient && !rwRetry) rwRetry = setTimeout(() => { rwRetry = null; syncRewards(); }, /busy/.test(res.error) ? 3000 : 30000);
+      return false;
     }
-    if (profile.player_id !== pid) return;          // switched player meanwhile
-    if (!res || typeof res !== 'object' || Array.isArray(res) || !Number.isFinite(res.runes)) {   // not a rewards state: keep ours
-      if (!first && hasPend) rwAddBack(pend);
-      return;
-    }
+    if (!res || typeof res !== 'object' || Array.isArray(res) || !Number.isFinite(res.runes)) return false;   // not a rewards state: keep ours, resend later
+    if (fl) store.set(RW_INFLIGHT, null);            // saved (now, or by an earlier try whose answer was lost)
+    if (profile.player_id !== pid) return false;     // switched player meanwhile
+    if (res.duplicate) { rwLastFetch = 0; return syncRewards(true, true); }   // that answer is old: fetch the current state
     rwLastFetch = Date.now();
-    // the account's state, plus anything earned here while this save was on its way
+    applyServerRewards(res, pid);
+    if (res.capped > 0 && rwCapWarned !== dayKey()) { rwCapWarned = dayKey(); toast('You reached today’s rune limit. Runes count again tomorrow; your streak and quests still count.', 7000); }
+    if (store.get(RW_BUYING, null)) resumeBuy();
+    if (rwAgain || (fl && hasPending(store.get(RW_PENDING, null)))) { rwAgain = false; return syncRewards(); }   // then what was earned meanwhile
+    return !hasPending(store.get(RW_PENDING, null));
+  }
+  // the account's state, plus anything earned here while the request was on its way
+  function applyServerRewards(res, pid) {
     const later = store.get(RW_PENDING, null), now = rewards();
     const next = { runes: res.runes, earned: res.earned, streak: res.streak, best: res.best, lastDay: res.lastDay, shields: res.shields,
       bonusDay: res.bonusDay, extra: mergeExtra(res.extra || {}, now.extra || {}), syncedFor: pid };   // v1.4.0: keep what this device earned meanwhile
+    next.extra.own = Array.isArray((res.extra || {}).own) ? res.extra.own : [];   // v1.4.1: what you own is the server's list
     if (later) {
       next.runes = Math.max(0, next.runes + later.runes); next.earned += later.earned; next.shields = Math.min(SHIELD_MAX, Math.max(0, next.shields + later.shields));
       if (now.lastDay && (!next.lastDay || now.lastDay > next.lastDay)) { next.lastDay = now.lastDay; next.streak = now.streak; next.best = Math.max(next.best, now.best); }
@@ -1854,7 +1875,46 @@
     }
     store.set(REWARDS, next);
     renderRewards();
-    if (rwAgain) { rwAgain = false; syncRewards(); }
+  }
+  // before buying: send everything earned here, so the server's balance is this browser's balance
+  async function rwSettle() {
+    for (let i = 0; i < 25; i++) {
+      if (rwBusy) { await new Promise((ok) => setTimeout(ok, 200)); continue; }
+      if (!store.get(RW_INFLIGHT, null) && !hasPending(store.get(RW_PENDING, null)) && rewards().syncedFor === profile.player_id) return true;
+      if (!(await syncRewards(true, true)) && !rwBusy && (store.get(RW_INFLIGHT, null) || hasPending(store.get(RW_PENDING, null)))) return false;
+    }
+    return false;
+  }
+  /* v1.4.1: buying goes through the server (rewards_buy): it checks the price and the balance and charges once per
+     ID, even if two devices buy at the same moment or the answer is lost. The ID is kept until the server answers. */
+  let buyBusy = false;
+  async function serverBuy(item) {
+    if (buyBusy) return { error: 'busy' };
+    buyBusy = true;
+    try {
+      const pid = profile.player_id;
+      let b = store.get(RW_BUYING, null);
+      if (b && b.pid === pid && b.item !== item) { const prev = await finishBuy(b); if (prev && prev.error && prev.transient) return prev; b = null; }
+      if (!(await rwSettle())) return { error: 'offline', transient: true };
+      if (!b || b.pid !== pid || b.item !== item) { b = { pid, txn: newTxn(), item }; store.set(RW_BUYING, b); }
+      return await finishBuy(b);
+    } finally { buyBusy = false; }
+  }
+  async function finishBuy(b) {
+    const res = await window.SBLadder.rewardsBuy(profile, b.txn, b.item);
+    if (res && res.error) { if (!res.transient) store.set(RW_BUYING, null); return res; }
+    store.set(RW_BUYING, null);
+    if (!res || typeof res !== 'object' || !Number.isFinite(res.runes)) return { error: 'unexpected answer', transient: true };
+    if (b.pid !== profile.player_id) return res;
+    if (res.duplicate) await syncRewards(true, true); else applyServerRewards(res, b.pid);
+    return res;
+  }
+  function resumeBuy() {   // a purchase whose answer was lost: ask again with the same ID (never charged twice)
+    const b = store.get(RW_BUYING, null);
+    if (!b || buyBusy) return;
+    if (b.pid !== profile.player_id) { store.set(RW_BUYING, null); return; }
+    buyBusy = true;
+    finishBuy(b).then((res) => { buyBusy = false; if (res && !res.error) { renderRewards(); if (!$('shopOverlay').hidden) renderShop(); } }, () => { buyBusy = false; });
   }
   // the same merge the server does (supabase-update-v1.4.0.sql): nothing earned on either side is lost
   function mergeExtra(a, b) {
@@ -1917,25 +1977,108 @@
       : played ? `Played today. Back tomorrow for day ${st + 1}.` : '';
     // v1.3.1: unnamed players keep rewards in this browser only; a name saves them online
     $('twSave').hidden = rwOnline() || !window.SBLadder.isLiveConfigured() || !r.earned;
-    $('twBuy').disabled = r.runes < SHIELD_COST || r.shields >= SHIELD_MAX;
-    $('twBuy').textContent = r.shields >= SHIELD_MAX ? 'Embers full' : `Bank an ember · ${SHIELD_COST} ✦`;
-    $('twBuy').title = 'An ember relights your streak flame if you miss a day. It is used automatically.';
+    $('twBuy').title = 'Rune shop: embers, stone styles and boards';
+    applyTheme(r);
   }
-  $('twBuy').onclick = async () => {
-    const r = rewards();
-    if (r.runes < SHIELD_COST || r.shields >= SHIELD_MAX) return;
-    if (!(await confirmBox('Bank an ember?', `It costs ${SHIELD_COST} runes. If you miss a day, the ember relights your streak flame, so your streak keeps going. It's used automatically, and you can hold ${SHIELD_MAX}.`, { yes: 'Bank ember', no: 'Not now' }))) return;
-    const r2 = rewards();
-    if (r2.runes < SHIELD_COST || r2.shields >= SHIELD_MAX) return;
-    r2.runes -= SHIELD_COST; r2.shields += 1; store.set(REWARDS, r2);
-    rwAddPending({ runes: -SHIELD_COST, shields: 1 });
-    track('ember-banked'); renderRewards(); toast('Ember banked. A missed day won’t put out your flame.');
+  /* ---------- the rune shop (v1.4.1) ----------
+     Embers, plus a few stone styles and boards. Looks only: every style has the same shapes, sizes, rune colours and
+     hit areas, white stays light and black stays dark, and only you see your choice (your opponent sees theirs).
+     Never sold for money. Named players buy through the server; unnamed players can bank embers in this browser. */
+  const SHOP = [
+    { id: 'ember', kind: 'ember', price: SHIELD_COST, name: 'Ember', text: 'Relights your streak flame if you miss a day. Used automatically; hold up to 2.' },
+    { id: 'stone-classic', kind: 'stone', price: 0, name: 'Moonstone & Obsidian', text: 'The classic pieces.' },
+    { id: 'stone-frost', kind: 'stone', price: 300, name: 'Frost & Deepwater', text: 'Ice-white and midnight blue stone.' },
+    { id: 'stone-jade', kind: 'stone', price: 300, name: 'Pale Jade & Forest', text: 'Cream jade and dark green stone.' },
+    { id: 'board-classic', kind: 'board', price: 0, name: 'Hall Flagstones', text: 'The classic board.' },
+    { id: 'board-marble', kind: 'board', price: 200, name: 'Grey Marble', text: 'Veined grey and slate marble.' },
+    { id: 'board-moss', kind: 'board', price: 200, name: 'Mossy Ruins', text: 'Lichen and moss-green stone.' },
+  ];
+  const THEMES = {
+    'stone-frost': { w: { color: 0xEEF4F8, tex: '#eef4f8', vein: 'rgba(100,135,165,0.35)', trim: 0xA6BAC8 }, b: { color: 0x4a5878, tex: '#b9c4d8', vein: 'rgba(25,35,60,0.4)', trim: 0x2E3850 },
+      flat: { w: '#EEF4F8', wl: '#26324A', b: '#202A3E', bl: '#D5DEEA' } },
+    'stone-jade': { w: { color: 0xE3EBD9, tex: '#e3ebd9', vein: 'rgba(95,125,95,0.35)', trim: 0xA8B08E }, b: { color: 0x4a5e52, tex: '#bccabe', vein: 'rgba(20,40,28,0.4)', trim: 0x2C3A31 },
+      flat: { w: '#E3EBD9', wl: '#24342B', b: '#1C2B24', bl: '#D3E0D2' } },
+    'board-marble': { light: { color: 0xB8B5B3, tex: '#c9c6c4', vein: 'rgba(110,105,120,0.45)' }, dark: { color: 0x5A5862, tex: '#85838e', vein: 'rgba(225,225,235,0.22)' },
+      flat: { light: ['#B8B5B3', '#A19EA6', '#C8C5C3', '#A8A5A3'], dark: ['#5A5862', '#6C6A75', '#63616B', '#504E58'] } },
+    'board-moss': { light: { color: 0xAEB394, tex: '#bcc1a2', vein: 'rgba(80,95,55,0.3)' }, dark: { color: 0x566049, tex: '#7f8b70', vein: 'rgba(20,30,10,0.35)' },
+      flat: { light: ['#AEB394', '#9DA384', '#BBC0A2', '#A0A586'], dark: ['#566049', '#4D5741', '#5F6952', '#4B5540'] } },
   };
+  const owns = (r, id) => SHOP.some((x) => x.id === id && x.price === 0) || (((r.extra && r.extra.own) || []).includes(id));
+  function chosen(r, kind) { const eq = (r.extra && r.extra.eq) || {}; const id = eq[kind]; return id && THEMES[id] && owns(r, id) ? id : `${kind}-classic`; }
+  function applyTheme(r = rewards()) {
+    if (!R || !R.setTheme) return;
+    const st = THEMES[chosen(r, 'stone')] || {}, bd = THEMES[chosen(r, 'board')] || {};
+    R.setTheme({ w: st.w, b: st.b, light: bd.light, dark: bd.dark, flat: Object.assign({}, st.flat || {}, bd.flat || {}) });
+  }
+  function swatch(it) {
+    if (it.kind === 'ember') return '<i class="ember-ico" aria-hidden="true"></i>';
+    const t = (THEMES[it.id] || {}).flat || {};
+    if (it.kind === 'stone') return `<span class="sw-stone" style="background:${t.w || '#E8E2D4'};border-color:${t.wl || '#2B2A2F'}"></span><span class="sw-stone" style="background:${t.b || '#24232A'};border-color:${t.bl || '#D8D2C4'}"></span>`;
+    const l = (t.light || ['#B9B3A5'])[0], d = (t.dark || ['#5E5A55'])[0];
+    return `<span class="sw-board" style="background:conic-gradient(${l} 0 25%, ${d} 0 50%, ${l} 0 75%, ${d} 0)"></span>`;
+  }
+  function renderShop() {
+    const r = rewards(), online = rwOnline();
+    $('shopNote').textContent = `You have ✦ ${r.runes.toLocaleString()} runes. Looks only: every style plays exactly the same, and only you see yours.`
+      + (online ? '' : ' Pick a name to buy styles (they are saved with your name).');
+    for (const kind of ['ember', 'stone', 'board']) {
+      $('shop-' + kind).innerHTML = SHOP.filter((x) => x.kind === kind).map((it) => {
+        let btn;
+        if (it.kind === 'ember') btn = r.shields >= SHIELD_MAX ? '<button class="btn" disabled>Embers full</button>' : `<button class="btn" data-buy="${it.id}"${r.runes < it.price ? ' disabled' : ''}>Bank · ${it.price} ✦</button>`;
+        else if (chosen(r, it.kind) === it.id) btn = '<button class="btn" disabled>In use</button>';
+        else if (owns(r, it.id)) btn = `<button class="btn" data-use="${it.id}">Use</button>`;
+        else btn = `<button class="btn" data-buy="${it.id}"${!online || r.runes < it.price ? ' disabled' : ''}>Buy · ${it.price} ✦</button>`;
+        const extra = it.kind === 'ember' ? ` (you hold ${r.shields}/${SHIELD_MAX})` : '';
+        return `<div class="shop-item"><span class="sw">${swatch(it)}</span><span class="si"><b>${esc(it.name)}</b><span class="small">${esc(it.text)}${extra}</span></span>${btn}</div>`;
+      }).join('');
+    }
+  }
+  async function buy(id) {
+    const it = SHOP.find((x) => x.id === id); if (!it) return;
+    const r = rewards();
+    if (r.runes < it.price) return;
+    if (it.kind === 'ember' && r.shields >= SHIELD_MAX) return;
+    const what = it.kind === 'ember' ? 'an ember' : it.name;
+    if (!(await confirmBox(it.kind === 'ember' ? 'Bank an ember?' : `Buy ${it.name}?`, `${what[0].toUpperCase() + what.slice(1)} costs ${it.price} runes. ${it.text}`, { yes: `Buy · ${it.price} ✦`, no: 'Not now' }))) return;
+    if (!rwOnline()) {            // unnamed: embers stay in this browser, as before
+      if (it.kind !== 'ember') return;
+      const r2 = rewards(); if (r2.runes < it.price || r2.shields >= SHIELD_MAX) return;
+      r2.runes -= it.price; r2.shields += 1; store.set(REWARDS, r2);
+      track('ember-banked'); renderRewards(); renderShop(); toast('Ember banked. A missed day won’t put out your flame.');
+      return;
+    }
+    $('shopNote').textContent = 'Buying…';
+    const res = await serverBuy(id);
+    if (res.error) {
+      if (!res.transient) await syncRewards(true, true);   // e.g. another device spent runes: show the real balance
+      toast(res.transient ? 'Couldn’t reach the server, so nothing was bought yet. Try again in a moment.'
+        : /not enough runes/.test(res.error) ? 'Not enough runes yet (another device may have spent some).' : `Couldn’t buy that: ${res.error}`, 6000);
+      renderShop(); return;
+    }
+    track(it.kind === 'ember' ? 'ember-banked' : 'shop-' + id);
+    if (it.kind !== 'ember' && !res.already) equip(id);
+    renderRewards(); renderShop();
+    toast(it.kind === 'ember' ? 'Ember banked. A missed day won’t put out your flame.' : res.already ? `You already own ${it.name}.` : `${it.name} is yours, and now in use.`);
+  }
+  function equip(id) {
+    const it = SHOP.find((x) => x.id === id), r = rewards();
+    if (!it || it.kind === 'ember' || !owns(r, id)) return;
+    const eq = Object.assign({}, (r.extra && r.extra.eq) || {}); eq[it.kind] = id; eq.t = Date.now();
+    r.extra = Object.assign({}, r.extra, { eq }); store.set(REWARDS, r);
+    rwAddPending({ extra: true }); renderRewards();
+  }
+  $('twBuy').onclick = () => { track('shop-open'); renderShop(); $('shopOverlay').hidden = false; $('shopClose').focus(); };
+  $('shopClose').onclick = () => { $('shopOverlay').hidden = true; };
+  $('shopOverlay').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    if (b.dataset.buy) buy(b.dataset.buy);
+    else if (b.dataset.use) { equip(b.dataset.use); renderShop(); }
+  });
   $('twSave').onclick = async () => {
     track('rewards-save-name');
     if (await askName({ title: 'Save your runes and streak', text: 'Pick a name and your runes, streak and embers are saved online, so a new phone or the app keeps them (use your recovery code there). 3–16 letters, numbers or _. No sign-up.' })) { renderRewards(); toast('Saved. Your runes and streak now follow your name.'); }
   };
-  $('twHelp').onclick = () => toast('Earn ✦ runes by finishing games (more for wins at higher levels), puzzles and friend games. Your first game each day earns double. Play any day to keep your 🔥 streak alive, and bank embers with runes: an ember relights the flame if you miss a day.', 7000);
+  $('twHelp').onclick = () => toast('Earn ✦ runes by finishing games (more for wins at higher levels), puzzles, quests and friend games. Your first game each day earns double. Play any day to keep your 🔥 streak alive. Spend runes in the 🛍 Shop: embers relight the flame if you miss a day, and stone styles and boards change the look (looks only).', 8000);
 
   /* ---------- quests and badges (v1.4.0) ----------
      Three quests a day, the same for everyone (picked from the date). Each is worth 15 runes, and all three open a

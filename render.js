@@ -399,8 +399,20 @@
     }
     defs.insertAdjacentHTML('beforeend', '<marker id="arrowhead" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8EC5E8"/></marker>');
 
+    /* v1.4.1: the same shop styles on the flat board (colours only; t.flat = { w, wl, b, bl, light, dark }) */
+    function setTheme(t) {
+      const f = (t && t.flat) || {};
+      svg.style.setProperty('--pc-w', f.w || ''); svg.style.setProperty('--pc-wl', f.wl || '');
+      svg.style.setProperty('--pc-b', f.b || ''); svg.style.setProperty('--pc-bl', f.bl || '');
+      const paint = (id, c) => { const p = defs.querySelector('#' + id); if (!p) return;
+        p.querySelector('rect').setAttribute('fill', c[0]); p.querySelector('path').setAttribute('stroke', c[1]);
+        const dots = p.querySelectorAll('circle'); dots[0].setAttribute('fill', c[2]); dots[1].setAttribute('fill', c[3]); };
+      paint('grainL', f.light || ['#B9B3A5', '#A9A395', '#C6C0B2', '#A7A193']);
+      paint('grainD', f.dark || ['#5E5A55', '#55514C', '#67635E', '#534F4A']);
+    }
+
     drawSquares();
-    return { el: svg, is3D: false, relax() {}, setView() {}, setSpeed() {}, groundSquareFromEvent: (ev) => squareFromEvent(ev), setPosition, setOrientation, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging, lift,
+    return { el: svg, is3D: false, setTheme, relax() {}, setView() {}, setSpeed() {}, groundSquareFromEvent: (ev) => squareFromEvent(ev), setPosition, setOrientation, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging, lift,
       animateMove, topple, bow, pulseCheck, setThinking, showArrow, get orientation() { return orient; } };
   }
 
