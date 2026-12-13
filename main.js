@@ -29,7 +29,7 @@
   const randomHex = (n) => { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map((x) => x.toString(16).padStart(2, '0')).join(''); };
   if (!profile.secret) profile.secret = randomHex(24);
   store.set('spellbound.profile', profile);
-  const settings = Object.assign({ sound: true, seenHelp: false, level: 1, color: 'w', clock: 'off', speed: 'normal' }, store.get('spellbound.settings', {}));
+  const settings = Object.assign({ sound: true, seenHelp: false, level: 1, color: 'w', clock: 'off', speed: 'normal', closeups: 'on' }, store.get('spellbound.settings', {}));
   if (!settings.mode) settings.mode = profile.handle ? 'rated' : 'casual'; // newcomers start in Casual
   if (settings.danger === undefined) settings.danger = true;
   const saveSettings = () => store.set('spellbound.settings', settings);
@@ -177,8 +177,13 @@
     const order = 'QRBNP';
     const sortP = (arr) => arr.sort((a, b) => order.indexOf(a.toUpperCase()) - order.indexOf(b.toUpperCase()));
     const top = R.orientation === 'w' ? 'b' : 'w'; // the side at the top of the board
-    $('trayTop').innerHTML = sortP(takenBy[top]).map(miniPiece).join('');
-    $('trayBottom').innerHTML = sortP(takenBy[top === 'w' ? 'b' : 'w']).map(miniPiece).join('');
+    // v1.5.9: "+N" beside whoever is ahead on material, counted from the board (so promotions count too)
+    const MV = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+    let diff = 0; for (const pc of game.board) if (pc && MV[pc.toLowerCase()]) diff += pc === pc.toUpperCase() ? MV[pc.toLowerCase()] : -MV[pc.toLowerCase()];
+    const ahead = diff > 0 ? 'w' : diff < 0 ? 'b' : null;
+    const lead = (side) => ahead === side ? `<span class="mat-lead" aria-label="ahead by ${Math.abs(diff)} points">+${Math.abs(diff)}</span>` : '';
+    $('trayTop').innerHTML = sortP(takenBy[top]).map(miniPiece).join('') + lead(top);
+    $('trayBottom').innerHTML = sortP(takenBy[top === 'w' ? 'b' : 'w']).map(miniPiece).join('') + lead(top === 'w' ? 'b' : 'w');
   }
 
   function syncBoard(rebuild) { if (rebuild !== false || !R.is3D) R.setPosition(game.board); refreshMarks(); renderMoves(); renderTrays(); updateHint(); updateButtons(); }
@@ -1934,6 +1939,11 @@
   function applySpeed() {
     if (R.setSpeed) R.setSpeed(settings.speed === 'fast' ? 0.55 : 1);
     if (R.setCinematic) R.setCinematic(settings.speed === 'cinematic');
+    if (R.setCloseups) R.setCloseups(settings.closeups !== 'off');
+  }
+  if ($('closeSel')) {
+    $('closeSel').value = settings.closeups === 'off' ? 'off' : 'on';
+    $('closeSel').onchange = () => { settings.closeups = $('closeSel').value; saveSettings(); applySpeed(); };
   }
   $('clockSel').value = settings.clock; $('speedSel').value = settings.speed;
   $('clockSel').onchange = () => { settings.clock = $('clockSel').value; saveSettings(); toast(settings.clock === 'off' ? 'Clock off from your next game.' : `Clock ${settings.clock} from your next game.`); };
