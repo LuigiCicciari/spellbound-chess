@@ -1095,8 +1095,9 @@ export function create(container) {
   }
 
   /* Cinematic camera: swing low to frame a big moment, then hand back to the normal view. */
+  let closeups = true;   // v1.5.9: players can switch the camera close-ups off (Close-ups: Off)
   function shotOn(target) {
-    if (!cinematic || reducedMotion() || !target) return false;
+    if (!closeups || !cinematic || reducedMotion() || !target) return false;
     const look = target.clone().setY(0.5);
     const off = camState.pos.clone().sub(look).setY(0).normalize().multiplyScalar(3.6);
     camOverride = { pos: look.clone().add(off).setY(2.3), look };
@@ -1105,7 +1106,7 @@ export function create(container) {
   function shotOff() { camOverride = null; }
   // polish, Normal camera: a short push toward a fight (a third of the way in, a little lower), then back
   function leanIn(a, b) {
-    if (reducedMotion() || speed < 1) return false;
+    if (!closeups || reducedMotion() || speed < 1) return false;
     const look = a.clone().add(b).multiplyScalar(0.5).setY(0.45);
     const toCam = camState.pos.clone().sub(look).setY(0).normalize();
     const d = b.clone().sub(a).setY(0); let side = d.lengthSq() > 1e-6 ? new THREE.Vector3(d.z, 0, -d.x).normalize() : toCam.clone();
@@ -1359,7 +1360,7 @@ export function create(container) {
     cameraGesture: (ev) => POLISH && (cameraGestureNow(ev)), setPosition, setOrientation, setView, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging,
     lift, relax, animateMove, topple, surrender, bow, pulseCheck, checkGuard, setThinking, showArrow,
     shake(sq) { const o = pieceAt.get(sq); if (o && !reducedMotion()) return hesitate(o); },
-    flare, intro, setTurn, setAlert, thunder, groundSquareFromEvent, piecesUnderPointer, noticeThreats, setCinematic, lastHitHeight: () => lastHitY, setSpeed(f) { speed = f; }, get orientation() { return orient; }, get view() { return view; },
+    flare, intro, setTurn, setAlert, thunder, groundSquareFromEvent, piecesUnderPointer, noticeThreats, setCinematic, setCloseups(b) { closeups = !!b; if (!closeups) camOverride = null; }, lastHitHeight: () => lastHitY, setSpeed(f) { speed = f; }, get orientation() { return orient; }, get view() { return view; },
   };
 }
 

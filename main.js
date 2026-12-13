@@ -29,7 +29,7 @@
   const randomHex = (n) => { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map((x) => x.toString(16).padStart(2, '0')).join(''); };
   if (!profile.secret) profile.secret = randomHex(24);
   store.set('spellbound.profile', profile);
-  const settings = Object.assign({ sound: true, seenHelp: false, level: 1, color: 'w', clock: 'off', speed: 'normal' }, store.get('spellbound.settings', {}));
+  const settings = Object.assign({ sound: true, seenHelp: false, level: 1, color: 'w', clock: 'off', speed: 'normal', closeups: 'on' }, store.get('spellbound.settings', {}));
   if (!settings.mode) settings.mode = profile.handle ? 'rated' : 'casual'; // newcomers start in Casual
   if (settings.danger === undefined) settings.danger = true;
   const saveSettings = () => store.set('spellbound.settings', settings);
@@ -177,8 +177,13 @@
     const order = 'QRBNP';
     const sortP = (arr) => arr.sort((a, b) => order.indexOf(a.toUpperCase()) - order.indexOf(b.toUpperCase()));
     const top = R.orientation === 'w' ? 'b' : 'w'; // the side at the top of the board
-    $('trayTop').innerHTML = sortP(takenBy[top]).map(miniPiece).join('');
-    $('trayBottom').innerHTML = sortP(takenBy[top === 'w' ? 'b' : 'w']).map(miniPiece).join('');
+    // v1.5.9: "+N" beside whoever is ahead on material, counted from the board (so promotions count too)
+    const MV = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+    let diff = 0; for (const pc of game.board) if (pc && MV[pc.toLowerCase()]) diff += pc === pc.toUpperCase() ? MV[pc.toLowerCase()] : -MV[pc.toLowerCase()];
+    const ahead = diff > 0 ? 'w' : diff < 0 ? 'b' : null;
+    const lead = (side) => ahead === side ? `<span class="mat-lead" aria-label="ahead by ${Math.abs(diff)} points">+${Math.abs(diff)}</span>` : '';
+    $('trayTop').innerHTML = sortP(takenBy[top]).map(miniPiece).join('') + lead(top);
+    $('trayBottom').innerHTML = sortP(takenBy[top === 'w' ? 'b' : 'w']).map(miniPiece).join('') + lead(top === 'w' ? 'b' : 'w');
   }
 
   function syncBoard(rebuild) { if (rebuild !== false || !R.is3D) R.setPosition(game.board); refreshMarks(); renderMoves(); renderTrays(); updateHint(); updateButtons(); }
@@ -1934,6 +1939,11 @@
   function applySpeed() {
     if (R.setSpeed) R.setSpeed(settings.speed === 'fast' ? 0.55 : 1);
     if (R.setCinematic) R.setCinematic(settings.speed === 'cinematic');
+    if (R.setCloseups) R.setCloseups(settings.closeups !== 'off');
+  }
+  if ($('closeSel')) {
+    $('closeSel').value = settings.closeups === 'off' ? 'off' : 'on';
+    $('closeSel').onchange = () => { settings.closeups = $('closeSel').value; saveSettings(); applySpeed(); };
   }
   $('clockSel').value = settings.clock; $('speedSel').value = settings.speed;
   $('clockSel').onchange = () => { settings.clock = $('clockSel').value; saveSettings(); toast(settings.clock === 'off' ? 'Clock off from your next game.' : `Clock ${settings.clock} from your next game.`); };
@@ -2894,7 +2904,7 @@
     R.setThinking('w', false); R.setThinking('b', false); R.showArrow(-1); hideBanner();
     watching = false; $('watchBtn').textContent = '▶ Watch';
     const opp = oppOf(g);
-    friend = { id: g.id, code: g.code, opp, ply: 0, status: g.status, drawOffer: g.draw_offer, askedDraw: false, server: null, sending: false, polls: 0,
+    friend = { id: g.id, code: g.code, opp, ply: 0, status: g.status, drawOffer: g.draw_offer, askedDraw: false, server: null, sending: false, lastPoll: Date.now(),
       canRematch: !!(g.white && g.black) && opp !== 'a player who left' };
     mode = 'friend'; clock = null; showClocks(false); unrated = false; savedThisGame = true; gameGid = newGid();
     playerColor = g.my_color || 'w'; gameOver = null; selected = null; lastMove = null; gameStart = Date.now(); phase = 'idle';
@@ -3009,10 +3019,16 @@
 
   async function friendPoll(force) {
     if (!friend || friendBusy || friend.sending || document.hidden || friend.status === 'over') return;
-    if (phase === 'player') {                           // v1.2.1: on your turn, look every minute for a resign or draw offer
-      friend.polls += 1;
-      if (!force && friend.polls % 3) return;
-    } else if (phase !== 'engine') return;
+    // v1.5.9: while you wait for your friend, look every 4 s for the first 2 minutes after the last move,
+    // then every 15 s up to 10 minutes, then every 30 s. On your own turn, look every minute (resign or draw offer).
+    const now = Date.now();
+    if (friend.plySeen !== friend.ply) { friend.plySeen = friend.ply; friend.plyAt = now; }
+    let gap;
+    if (phase === 'player') gap = 60000;
+    else if (phase === 'engine') { const w = now - friend.plyAt; gap = w < 120000 ? 4000 : w < 600000 ? 15000 : 30000; }
+    else return;
+    if (!force && now - (friend.lastPoll || 0) < gap) return;
+    friend.lastPoll = now;
     friendBusy = true;
     const token = gameToken, id = friend.id;
     const r = await fcall('get', { game_id: id }).finally(() => { friendBusy = false; });
@@ -3020,7 +3036,7 @@
     if ((r.moves || []).length > friend.ply) await friendApply(r, token);
     else if (r.status !== friend.status || r.draw_offer !== friend.drawOffer) friendSettle(r);
   }
-  setInterval(() => friendPoll(), 20000);
+  setInterval(() => friendPoll(), 4000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { friendPoll(true); refreshFriendDot(); renderRewards(); syncRewards(true); } });
 
   async function friendResign() {

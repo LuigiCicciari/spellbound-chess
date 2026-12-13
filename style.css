@@ -26,6 +26,7 @@ button, input, select { font: inherit; color: inherit; }
 .board { width: 100%; height: 100%; display: block; border-radius: 6px; box-shadow: 0 10px 40px rgba(0,0,0,.55); touch-action: none; user-select: none; }
 .tray { height: 34px; width: min(100%, calc(100vh - 56px - 24px - 24px - 2 * 34px - 70px)); display: flex; align-items: center; gap: 2px; }
 .tray svg { width: 30px; height: 30px; }
+.tray .mat-lead { margin-left: 6px; font-size: 13px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .statusline { width: min(100%, calc(100vh - 56px - 24px - 24px - 2 * 34px - 70px)); display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 4px; }
 #status { font-size: 15px; }
 #status.check { color: var(--alert); font-weight: 600; }
