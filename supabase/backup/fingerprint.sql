@@ -4,6 +4,9 @@
 \pset format unaligned
 \pset tuples_only on
 \pset footer off
+-- fixed output settings, so the same data always gives the same fingerprint (these are Supabase's defaults)
+set timezone = 'UTC';
+set extra_float_digits = 0;
 select format('select %L || %L || count(*) || %L || md5(coalesce(string_agg(x::text, chr(10) order by x::text), %L)) from %s x',
               'table ' || schemaname || '.' || tablename, ' rows=', ' hash=', '', format('%I.%I', schemaname, tablename))
   from pg_tables where schemaname = 'public' or (schemaname = 'auth' and tablename in ('users', 'identities'))

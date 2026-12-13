@@ -34,11 +34,12 @@ try {
   # skipped: the statements that create and describe the public schema (every project already has it), and default
   # privileges of Supabase's own roles (every project already has them, and postgres may not change them)
   $schema = Join-Path $Backup 'schema-restore.sql'
-  # read and write as UTF-8 without a byte-order mark (Windows PowerShell's defaults would damage the file)
-  $lines = [IO.File]::ReadAllLines((Join-Path $Backup 'schema.sql'), [Text.UTF8Encoding]::new($false)) |
-           Where-Object { $_ -notmatch '^(CREATE SCHEMA public;|ALTER SCHEMA public OWNER TO .*;|COMMENT ON SCHEMA public IS .*;)$' -and
-                          $_ -notmatch '^ALTER DEFAULT PRIVILEGES FOR ROLE (?!postgres )' }
-  [IO.File]::WriteAllLines($schema, [string[]]$lines, [Text.UTF8Encoding]::new($false))
+  # The file is filtered as one text, so every other byte stays exactly as dumped (function bodies may contain
+  # Windows line endings; rewriting lines would change them). UTF-8 without a byte-order mark, both ways.
+  $utf8 = [Text.UTF8Encoding]::new($false)
+  $text = [IO.File]::ReadAllText((Join-Path $Backup 'schema.sql'), $utf8)
+  $skip = '(?m)^(?:CREATE SCHEMA public;|ALTER SCHEMA public OWNER TO [^\r\n]*;|COMMENT ON SCHEMA public IS [^\r\n]*;|ALTER DEFAULT PRIVILEGES FOR ROLE (?!postgres )[^\r\n]*)\r?\n'
+  [IO.File]::WriteAllText($schema, [regex]::Replace($text, $skip, ''), $utf8)
 
   $usesCron = Select-String -Path (Join-Path $Backup 'schema.sql') -SimpleMatch 'account_maintenance' -Quiet
   if ($usesCron) {
