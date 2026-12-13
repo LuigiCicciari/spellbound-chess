@@ -62,7 +62,7 @@ Each browser also replays its games' moves and refuses to submit any that are il
 | `engine.js`, `engine.worker.js` | The game's own computer opponent (levels 1–3), run off the main thread |
 | `sf.js` | Runs Stockfish for levels 4–7 |
 | `engine/` | Stockfish.js 17.1 lite single-threaded (`stockfish-17.1-lite-single-03e3232.js` + `.wasm`), GPLv3, from [nmrugg/stockfish.js](https://github.com/nmrugg/stockfish.js) |
-| `render3d.js` | 3D board, original stone warriors and battle animation ([three.js](https://threejs.org), MIT, loaded from jsDelivr) |
+| `render3d.js` | 3D board, original stone warriors and battle animation ([three.js](https://threejs.org) 0.170.0, MIT, served from `vendor/three.module.min.js` so no third-party site is needed) |
 | `render.js` | Flat SVG board, used when 3D isn't available |
 | `audio.js` | Sound effects made with WebAudio (no audio files) |
 | `account.js` | Accounts (v1.5.0): the sign-in client (Supabase Auth's email code API), where credentials are kept, anonymous diagnostics, the guarded store that stops a stale tab writing a player's data, and parking/switching profiles on a device |
