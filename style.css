@@ -160,6 +160,7 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 .result-delta.good { color: var(--good); } .result-delta.alert { color: var(--alert); } .result-delta.neutral { color: var(--neutral); }
 .dialog-buttons { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .dialog input { width: 100%; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 15px; }
+.dialog input[type=radio], .dialog input[type=checkbox] { width: auto; padding: 0; }   /* v1.5.8: choices stay their own size */
 .dialog .small, .small { color: var(--text-2); font-size: 12px; }
 .error { color: var(--alert) !important; min-height: 16px; margin-top: 4px; }
 .help ul { padding-left: 18px; margin: 8px 0; } .help li { margin: 6px 0; }

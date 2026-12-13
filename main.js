@@ -83,7 +83,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.5.7');
+    worker = new Worker('engine.worker.js?v=1.5.8');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -222,6 +222,25 @@
   function track(name) {
     try { if (window.goatcounter && window.goatcounter.count) window.goatcounter.count({ path: name, title: name, event: true }); } catch (e) { /* ad blocker etc. */ }
   }
+  /* v1.5.8: do people come back? Anonymous counts only: 'visit-first', then once each 'return-d1' (the next day),
+     'return-d2to7' and 'return-d8to30'. Worked out here from the date of the first visit, which stays on this device
+     (spellbound.firstSeen); nothing that identifies the player is sent. GoatCounter loads after the page, so wait for it. */
+  (function returnCounts() {
+    try {
+      const day = (d) => Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000);   // local calendar day number
+      const today = day(new Date()), first = Number(localStorage.getItem('spellbound.firstSeen'));
+      let tag = null;
+      if (!first) { localStorage.setItem('spellbound.firstSeen', String(today)); tag = 'visit-first'; }
+      else {
+        const gap = today - first;
+        tag = gap === 1 ? 'return-d1' : gap >= 2 && gap <= 7 ? 'return-d2to7' : gap >= 8 && gap <= 30 ? 'return-d8to30' : null;
+        const sent = JSON.parse(localStorage.getItem('spellbound.returnSent') || '[]');
+        if (tag && sent.includes(tag)) tag = null;
+        if (tag) localStorage.setItem('spellbound.returnSent', JSON.stringify(sent.concat(tag)));
+      }
+      if (tag) { let n = 0; const t = setInterval(() => { if (window.goatcounter && window.goatcounter.count) { clearInterval(t); track(tag); } else if (++n > 20) clearInterval(t); }, 1000); }
+    } catch (e) { /* storage blocked: count nothing */ }
+  })();
   let wakeLock = null, wakeBusy = false;
   async function syncWake() {
     const want = document.visibilityState === 'visible' &&
@@ -1051,8 +1070,8 @@
     const op = openingOf(final.sanHistory);
     $('reportSub').textContent = `${res === 'W' ? 'Victory' : res === 'D' ? 'Draw' : 'Defeat'} against ${friend ? friend.opp : `Level ${level} ${LEVELS[level].name}`} · ${Math.ceil(n / 2)} moves · ${friend ? 'Friend' : mode === 'rated' ? 'Rated' : 'Casual'} game${op ? ' · ' + op : ''}`;
     const stat = (v, label) => `<div class="stat"><b>${v === null ? '…' : v}</b><span>${label}</span></div>`;
-    $('reportStats').innerHTML = stat(avg(mine) === null ? null : avg(mine) + '%', 'Your accuracy') + stat(avg(theirs) === null ? null : avg(theirs) + '%', friend ? `${friend.opp}'s accuracy` : "The stones' accuracy")
-      + stat(`${caps(playerColor)} · ${caps(them)}`, `Captures (you · ${friend ? friend.opp : 'stones'})`) + stat(report.done ? `${counts.blunder} · ${counts.mistake} · ${counts.inaccuracy}` : null, 'Blunders · mistakes · inaccuracies');
+    $('reportStats').innerHTML = stat(avg(mine) === null ? null : avg(mine) + '%', 'Your accuracy') + stat(avg(theirs) === null ? null : avg(theirs) + '%', friend ? `${esc(friend.opp)}'s accuracy` : "The stones' accuracy")
+      + stat(`${caps(playerColor)} · ${caps(them)}`, `Captures (you · ${friend ? esc(friend.opp) : 'stones'})`) + stat(report.done ? `${counts.blunder} · ${counts.mistake} · ${counts.inaccuracy}` : null, 'Blunders · mistakes · inaccuracies');
     // turning points: your three costliest moves; best moment: your biggest gain
     const worst = mine.filter((m) => kind(m.drop)).sort((a, b) => b.drop - a.drop).slice(0, 3).sort((a, b) => a.i - b.i);
     // ★ Best move: one of yours that matched Stockfish's first choice where it mattered most: right after the stones
