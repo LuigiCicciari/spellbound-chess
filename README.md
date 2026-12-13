@@ -82,6 +82,7 @@ Newest first. Each one is run once in Supabase → SQL Editor, after the ones be
 - `supabase-snapshot-before-v1.5.0.sql`: optional, after the backup. An in-database snapshot (rows and function definitions in a private `backup_v141` schema) for looking up old values. **Not a backup**: no policies, grants, constraints or sign-ins, and it is lost with the project. The backup is `supabase/backup/` (see "Backup and restore")
 - `supabase-verify-v1.5.0.sql`: run right after the update. Checks grants and RLS as the real `anon` and `authenticated` roles, the patched secret checks and the maintenance schedule; every row should say PASS
 - `supabase-update-v1.5.0.sql`: Optional accounts: `player_accounts` (one account ↔ one player), `player_keys` (revocable device keys), `player_key_ok()` used by the 5 functions that check a secret, fresh-sign-in checks (`account_ctx`, action-bound re-verification), notices, disputes, the account log, deletion jobs, anonymous diagnostics, and `account_maintenance()` scheduled hourly with pg_cron (retention and deletion retries). `supabase-rollback-v1.5.0.sql` is a compatibility rollback: it removes what browsers can call for accounts and keeps data, device keys and scheduled maintenance
+- `supabase-update-v1.5.8.sql`: Limits against scripted spam and an hourly health watch (see "Spam limits and the health watch"). `supabase-verify-v1.5.8.sql` checks it; `supabase-rollback-v1.5.8.sql` undoes it and keeps every row
 - `supabase-update-v1.4.1.sql`: Safer rewards and the shop: `reward_txns` ledger (each save and purchase ID counted once), `rewards_buy`, `reward_items` (prices), `reward_config` (`daily_cap`), the player's stored time zone. `supabase-rollback-v1.4.1.sql` undoes the functions
 - `supabase-update-v1.4.0.sql`: Quests, badges (and later unlocks) saved online: `rewards_merge_extra()` merges each device's progress so nothing earned is lost
 - `supabase-update-v1.3.2.sql`: Unique player names: renames existing duplicates (Filippo2), refuses taken names, `handle_available()` for the name box
@@ -141,6 +142,21 @@ Reports are limited per credential: 3 a day for each recovery code (current, or 
 3. `select public.admin_issue_code('<player_id>', 'verified by email <date>');` returns a new recovery code once. Send it only to that address. Their old code stops working; signed-in devices keep working.
 4. To sign out a lost device as well: `select public.admin_revoke_keys('<player_id>', 'lost device');`.
 
+
+## Spam limits and the health watch
+
+Since v1.5.8 the database refuses floods from a script, while a real player never notices. Every refusal says "busy", and the game treats that as "try again shortly" and keeps unsaved rewards. All numbers are rows in `reward_config`; change them in the Table Editor, no release needed.
+
+| Setting | Default | What it limits |
+| --- | --- | --- |
+| `new_players_per_min` / `new_players_per_day` | 30 / 1,000 | brand-new players, site-wide |
+| `sync_per_min_player` / `sync_per_day_player` | 20 / 400 | reward saves per player |
+| `sync_per_hour_site` | 3,000 | reward saves, site-wide |
+| `unknown_tombstones_per_hour` | 200 | "deleted" markers for ids that were never players (real deletions are never limited) |
+
+A retried save that already landed is answered from the reward ledger before any limit, so nothing is ever credited twice; the ledger is never pruned.
+
+`health_watch()` runs hourly (pg_cron job `spellbound-health-watch`). When the database passes `alert_db_mb` (300 MB, of the Free plan's 500 MB) or the last 24 hours bring more than `alert_new_players_day` new players (300), `alert_syncs_day` reward saves (20,000) or `alert_feedback_day` feedback messages (200), it leaves one note a day per measure in the feedback inbox (where_from `maintenance`). If the note isn't explained by real players: look at the newest rows in `players`, hide spam names with `hidden`, and lower the matching limit. Run `select public.health_watch();` in the SQL editor to see the current numbers.
 
 ## Backup and restore
 
