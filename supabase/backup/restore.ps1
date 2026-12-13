@@ -18,6 +18,10 @@ $psql = $bin.FullName
 
 $conn = (Read-Host 'Paste the NEW project''s Session pooler connection string').Trim()
 $conn = $conn -replace ':\[YOUR-PASSWORD\]@', '@'
+if ($conn -match '^(postgres(ql)?://[^:/@]+):[^@]+@') {     # a real password pasted in: never pass it on the command line
+  $conn = $conn -replace '^(postgres(ql)?://[^:/@]+):[^@]+@', '$1@'
+  Write-Host 'The password was removed from the connection string; type it at the next prompt instead.'
+}
 if ($conn -notmatch 'sslmode=') { $conn += $(if ($conn.Contains('?')) { '&' } else { '?' }) + 'sslmode=require' }
 $secure = Read-Host 'The NEW project''s database password (hidden)' -AsSecureString
 $env:PGPASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
@@ -27,11 +31,13 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Could not connect to the new project.' }
   if ([int]$tables -ne 0) { throw "The target project already has $tables tables in public. Restore only into a new, empty project." }
 
-  # the dump's first statements create and describe the public schema, which every project already has
+  # skipped: the statements that create and describe the public schema (every project already has it), and default
+  # privileges of Supabase's own roles (every project already has them, and postgres may not change them)
   $schema = Join-Path $Backup 'schema-restore.sql'
   # read and write as UTF-8 without a byte-order mark (Windows PowerShell's defaults would damage the file)
   $lines = [IO.File]::ReadAllLines((Join-Path $Backup 'schema.sql'), [Text.UTF8Encoding]::new($false)) |
-           Where-Object { $_ -notmatch '^(CREATE SCHEMA public;|ALTER SCHEMA public OWNER TO .*;|COMMENT ON SCHEMA public IS .*;)$' }
+           Where-Object { $_ -notmatch '^(CREATE SCHEMA public;|ALTER SCHEMA public OWNER TO .*;|COMMENT ON SCHEMA public IS .*;)$' -and
+                          $_ -notmatch '^ALTER DEFAULT PRIVILEGES FOR ROLE (?!postgres )' }
   [IO.File]::WriteAllLines($schema, [string[]]$lines, [Text.UTF8Encoding]::new($false))
 
   $usesCron = Select-String -Path (Join-Path $Backup 'schema.sql') -SimpleMatch 'account_maintenance' -Quiet

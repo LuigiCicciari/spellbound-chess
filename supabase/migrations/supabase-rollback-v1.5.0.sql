@@ -56,7 +56,8 @@ begin
   end if;
   insert into public.deleted_players (player_id) values (p_player_id) on conflict do nothing;
   if p_client_id is not null and length(p_client_id) between 8 and 64 then
-    delete from public.feedback where client_id = p_client_id and (player_id is null or player_id = p_player_id);
+    delete from public.feedback where client_id = p_client_id and (player_id is null or player_id = p_player_id)
+       and coalesce(where_from, '') not in ('dispute', 'maintenance');               -- support items stay
   end if;
 end $$;
 revoke execute on function public.delete_player(uuid, text, text) from public;

@@ -27,3 +27,7 @@ select 'index ' || indexname || ' ' || md5(indexdef) from pg_indexes where schem
 select 'constraint ' || conrelid::regclass::text || '.' || conname || ' ' || md5(pg_get_constraintdef(oid))
   from pg_constraint where connamespace = 'public'::regnamespace order by 1;
 select 'schema public acl=' || coalesce(nspacl::text, 'default') from pg_namespace where nspname = 'public';
+select 'default privileges for ' || pg_get_userbyid(d.defaclrole) || ' on ' || d.defaclobjtype::text || ': ' ||
+       coalesce((select string_agg(g, ',' order by g) from (select (case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee)::text end) || ':' || a.privilege_type as g
+                   from aclexplode(d.defaclacl) a) z), '')
+  from pg_default_acl d where d.defaclnamespace = 'public'::regnamespace order by 1;

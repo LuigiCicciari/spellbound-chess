@@ -354,7 +354,8 @@ begin
   end if;
   insert into public.deleted_players (player_id) values (p_player_id) on conflict do nothing;
   if p_client_id is not null and length(p_client_id) between 8 and 64 then
-    delete from public.feedback where client_id = p_client_id and (player_id is null or player_id = p_player_id);
+    delete from public.feedback where client_id = p_client_id and (player_id is null or player_id = p_player_id)
+       and coalesce(where_from, '') not in ('dispute', 'maintenance');               -- support items stay
   end if;
 end $$;
 
@@ -670,7 +671,9 @@ begin
      or (p_app_version is not null and p_app_version !~ '^[0-9.]{1,12}$') then
     raise exception 'bad_request';
   end if;
-  if (select count(*) from public.account_diag where at > now() - interval '1 minute') >= 300 then return; end if;   -- flood cap
+  -- flood caps: far above real traffic, and low enough that the table can never fill the database (Free plan: 500 MB)
+  if (select count(*) from public.account_diag where at > now() - interval '1 minute') >= 300
+     or (select count(*) from (select 1 from public.account_diag where at > now() - interval '1 day' limit 5000) x) >= 5000 then return; end if;
   insert into public.account_diag (op, outcome, category, app_version, platform, ms)
   values (p_op, p_outcome, p_category, p_app_version, p_platform, least(greatest(coalesce(p_ms, 0), 0), 600000));
 end $$;
@@ -765,7 +768,8 @@ begin
   delete from public.player_secret_history where id in (select id from public.player_secret_history
     where valid_to < now() - interval '180 days' limit p_batch);                              -- too old to report with
   get diagnostics n = row_count; out := out || jsonb_build_object('old_codes', n);
-  delete from public.feedback where where_from = 'dispute' and (context->>'dispute_id')::bigint in (select id from public.link_disputes
+  -- matched by client_id (set only by link_dispute), never by context, which anyone sending feedback can fill in
+  delete from public.feedback where where_from = 'dispute' and client_id in (select 'dispute-' || id from public.link_disputes
     where status <> 'open' and coalesce(resolved_at, filed_at) < now() - interval '365 days' limit p_batch);
   delete from public.link_disputes where id in (select id from public.link_disputes
     where status <> 'open' and coalesce(resolved_at, filed_at) < now() - interval '365 days' limit p_batch);
@@ -789,20 +793,23 @@ begin
   out := out || jsonb_build_object('deletion_retries', n);
   -- tell a person, once per job, in the feedback inbox: a deletion still unfinished after a day, out of retries,
   -- or refused because the account has a player (the privacy policy promises completion within 30 days)
-  insert into public.feedback (message, name, client_id, where_from, context)
-  select left(format('Account deletion needs attention: requested %s, %s attempts, last error: %s. The player is already deleted; '
-                     || 'the sign-in is not. See README, "A deletion that is stuck". Must be finished by %s.',
-                     to_char(d.requested_at, 'YYYY-MM-DD HH24:MI TZ'), d.attempts, coalesce(d.last_error, 'none'),
-                     to_char(d.requested_at + interval '30 days', 'YYYY-MM-DD')), 1000),
-         'maintenance', 'maint-' || d.user_id::text, 'maintenance',
-         jsonb_build_object('user_id', d.user_id, 'attempts', d.attempts, 'requested_at', d.requested_at)
-    from public.account_deletions d
-   where d.auth_deleted_at is null and d.alerted_at is null
-     and (d.attempts >= 10 or d.requested_at < now() - interval '1 day' or d.last_error like 'has_player%')
-   limit 20;
-  update public.account_deletions d set alerted_at = now()
-   where d.auth_deleted_at is null and d.alerted_at is null
-     and exists (select 1 from public.feedback f where f.where_from = 'maintenance' and f.client_id = 'maint-' || d.user_id::text);
+  with due as (
+    select d.* from public.account_deletions d
+     where d.auth_deleted_at is null and d.alerted_at is null
+       and (d.attempts >= 10 or d.requested_at < now() - interval '1 day' or d.last_error like 'has_player%')
+     order by d.requested_at limit 20
+  ), sent as (
+    insert into public.feedback (message, name, client_id, where_from, context)
+    select left(format('Account deletion needs attention: requested %s, %s attempts, last error: %s. The player is already deleted; '
+                       || 'the sign-in is not. See README, "A deletion that is stuck". Must be finished by %s.',
+                       to_char(due.requested_at, 'YYYY-MM-DD HH24:MI TZ'), due.attempts, coalesce(due.last_error, 'none'),
+                       to_char(due.requested_at + interval '30 days', 'YYYY-MM-DD')), 1000),
+           'maintenance', 'maint-' || due.user_id::text, 'maintenance',
+           jsonb_build_object('user_id', due.user_id, 'attempts', due.attempts, 'requested_at', due.requested_at)
+      from due
+    returning (context->>'user_id')::uuid as user_id
+  )
+  update public.account_deletions d set alerted_at = now() from sent where d.user_id = sent.user_id;   -- marked by what was sent
   get diagnostics n = row_count; out := out || jsonb_build_object('deletion_alerts', n);
   out := out || jsonb_build_object(
     'deletions_unfinished', (select count(*) from public.account_deletions where auth_deleted_at is null),

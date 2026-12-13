@@ -1184,7 +1184,11 @@
     const r = await window.SBLadder.deletePlayer(profile.player_id, profile.secret, store.get('spellbound.fbid', ''));
     if (r.error && /saved_to_account/.test(r.error)) { toast('This player is saved to an account. Sign in from ✎ → Account to delete it.', 6000); return; }
     if (r.error) { toast(/not yours/.test(r.error) ? "This device's code doesn't match the leaderboard, so nothing was deleted. Email spellbound@cicciari.com and we'll remove it." : "Couldn't reach the server, so nothing was deleted. Try again in a moment."); return; }
-    try { Object.keys(localStorage).filter((k) => k.startsWith('spellbound.')).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* storage blocked */ }
+    // this player's data goes; other players parked on this device (and their recovery codes), the device's sign-in
+    // and what was set aside for other players stay
+    const keep = (k) => k === 'spellbound.parked' || k === 'spellbound.keptAside' || k === 'spellbound.accountsFlag' || k.startsWith('spellbound.vault.')
+      || (k === 'spellbound.link' && (store.get(k, {}) || {}).player_id && store.get(k, {}).player_id !== profile.player_id);
+    try { Object.keys(localStorage).filter((k) => k.startsWith('spellbound.') && !keep(k)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* storage blocked */ }
     track('data-deleted');
     location.replace(location.pathname + '?deleted=1');
   }
@@ -1386,6 +1390,7 @@
 
   // link a player to this account. method 'this_device' (the secret on this device) or 'recovery_code' (a pasted code)
   async function acctLink(method, playerId, recoverySecret, resend) {
+    if (!resend && codeStillUnsaved()) return;
     const rec = resend || Object.assign({ kind: 'link', at: Date.now(), method, player_id: playerId, request_id: 'lk-' + randomHex(12), label: deviceLabel() }, newKey());
     if (!resend) store.set(LINK, Object.assign({}, rec, { recovery: recoverySecret }));
     const secret = resend ? resend.recovery : recoverySecret;
@@ -1403,6 +1408,7 @@
     say('ok', `${r.handle} is saved to your account. This device now has its own key.`);
   }
   async function acctRestore(resend) {
+    if (!resend && codeStillUnsaved()) return;
     const rec = resend || Object.assign({ kind: 'restore', label: deviceLabel() }, newKey());
     if (!resend) store.set(LINK, rec);
     const r = await acctStep('restore', 'Loading your player…', async () =>
@@ -1436,7 +1442,15 @@
   }
 
   // high-risk steps: start, type a NEW code, then confirm (the server checks the code came after the request)
+  // a new backup code the player hasn't confirmed saving: never overwrite it with another step's record
+  function codeStillUnsaved() {
+    const l = store.get(LINK, null);
+    if (l && l.kind === 'new_code') { acct.newCode = l.code; say('error', 'First save your new backup code below and press "I saved it".'); return true; }
+    if (l && l.kind === 'action' && l.confirming) { say('error', 'The previous step is still being finished. Reload the page, then try again.'); return true; }
+    return false;
+  }
   async function acctHighRisk(kind) {
+    if (codeStillUnsaved()) return;
     const texts = {
       new_backup_code: ['Make a new backup code?', 'Your old backup code stops working everywhere. Your signed-in devices keep playing.', 'Make new code'],
       sign_out_others: ['Sign out every other device?', 'Every other device stops playing this player at once, and your backup code is replaced. Use this if a device was lost or stolen.', 'Sign out others'],
@@ -1449,25 +1463,29 @@
     store.set(LINK, { kind: 'action', player_id: profile.player_id, action_id: r.action_id, action: kind, request_id: 'ac-' + randomHex(10), new_code: newCode, keep: profile.keyId || null });
     await acctSendCode(kind);
   }
-  // refusals after which this request can never succeed; anything else (offline, timeout, not_fresh…) keeps the record,
-  // because the server may already have replaced the code: the new code must not be thrown away unseen
-  const ACTION_FINAL = ['expired', 'held', 'bad_request', 'no_player'];
   const confirmArgs = async (rec) => ({ p_action_id: rec.action_id, p_request_id: rec.request_id,
     p_new_recovery_hash: rec.new_code ? await sha256(rec.new_code) : null, p_keep_key_id: rec.keep });
   async function acctFinishHighRisk(kind) {
     const rec = store.get(LINK, null); if (!rec || rec.kind !== 'action') return;
+    if (rec.action !== kind || rec.player_id !== profile.player_id) {         // a code asked for something else: never this
+      if (!rec.confirming) store.set(LINK, null);
+      say('error', "That step was cancelled. Nothing was changed."); return;
+    }
+    rec.confirming = true; store.set(LINK, rec);                              // from here on, a lost answer is asked again on start
     const op = kind === 'delete_account' ? 'delete' : kind;
     const r = await acctStep(op, kind === 'delete_account' ? 'Deleting…' : 'Working…', async () =>
       window.SBLadder.accountCall('account_confirm', await confirmArgs(rec)));
-    if (!r) { if (acct.msg && ACTION_FINAL.includes(acct.msg.cat)) store.set(LINK, null); return; }
+    // keep the record only when the answer may have been lost; any refusal means the step has to be started again
+    if (!r) { if (!acct.msg || !['offline', 'unknown', 'auth_unavailable'].includes(acct.msg.cat)) store.set(LINK, null); return; }
     return acctApplyHighRisk(kind, rec);
   }
   // on start: a step whose answer was lost is asked again; the server answers a confirmed step with its stored result
   async function acctResumeAction(rec) {
+    if (!rec.confirming) { store.set(LINK, null); return; }   // the player never finished this step: drop it, never run it
     if (rec.player_id && rec.player_id !== profile.player_id) return;
     const r = await window.SBLadder.accountCall('account_confirm', await confirmArgs(rec));
     if (r && r.ok) return acctApplyHighRisk(rec.action, rec);
-    if (r && ACTION_FINAL.includes(r.error)) store.set(LINK, null);
+    if (r && !['offline', 'unknown', 'auth_unavailable'].includes(r.error)) store.set(LINK, null);   // refused: never retried
   }
   async function acctApplyHighRisk(kind, rec) {
     if (kind === 'delete_account') {
@@ -1585,7 +1603,10 @@
     if (a === 'send' || a === 'resend') return acctSendCode(acct.codePurpose || 'sign_in');
     if (a === 'verify') return acctVerify();
     if (a === 'reconfirm') return acctSendCode('sign_in');            // then the remembered step runs (retryAfterCode)
-    if (a === 'cancel') { acct.stage = 'idle'; acct.codePurpose = null; acct.msg = null; return renderAccount(); }
+    if (a === 'cancel') {
+      const l = store.get(LINK, null); if (l && l.kind === 'action' && !l.confirming) store.set(LINK, null);   // a cancelled step is gone
+      acct.stage = 'idle'; acct.codePurpose = null; acct.msg = null; acct.retryAfterCode = null; return renderAccount();
+    }
     if (a === 'cancel-signin') { acct.choice = null; await window.SBAuth.signOut('local'); acct.status = null; return say('ok', 'Signed out. Nothing changed on this device.'); }
     if (a === 'link-this') return acctLink('this_device', profile.player_id, profile.secret);
     if (a === 'show-code') { acct.choice = 'code'; return renderAccount(); }
@@ -1647,7 +1668,10 @@
     if (!mm) { $('recoveryNote').textContent = "That doesn't look like a recovery code."; return; }
     const pid = mm[1].toLowerCase(), secret = mm[2].toLowerCase();
     if (pid === profile.player_id) { $('recoveryNote').textContent = 'That code is for the player already on this device.'; return; }
-    if (hasProgress() && !(await confirmBox('Put this profile aside?', `${profile.handle || 'This guest'} has progress on this device. It will be put aside (nothing is lost or merged), and the player from the code will be loaded. You can switch back from ✎ → Account.`, { yes: 'Load the code', no: 'Cancel' }))) return;
+    // with accounts hidden there is no Account section to switch back from: give this player's own code instead
+    const back = ACCOUNTS || profile.cred === 'key' ? 'You can switch back from ✎ → Account.'
+      : `To come back to it later, enter its code here: ${profile.player_id}.${profile.secret} (copy it now).`;
+    if (hasProgress() && !(await confirmBox('Put this profile aside?', `${profile.handle || 'This guest'} has progress on this device. It will be put aside (nothing is lost or merged), and the player from the code will be loaded. ${back}`, { yes: 'Load the code', no: 'Cancel' }))) return;
     const parked = window.SBSwitch ? window.SBSwitch.parkedItems(pid) : null;
     const items = parked ? Object.assign({}, parked) : {};
     items['spellbound.profile'] = JSON.stringify({ player_id: pid, secret, cred: 'recovery', start: profile.start || 800, restored: true, handle: '' });

@@ -535,3 +535,4 @@ body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, 
 .link.danger { color: #F28E2B; }
 .switch-hold { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center;
   background: var(--bg, #14121a); color: var(--fg, #eee); font: 16px/1.5 system-ui, sans-serif; z-index: 9999; }
+#confirmText { overflow-wrap: anywhere; }

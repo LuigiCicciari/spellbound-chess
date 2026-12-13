@@ -22,6 +22,10 @@ if ($major -lt 17) { throw "pg_dump $major is too old for the Supabase database 
 
 $conn = (Read-Host 'Paste the Session pooler connection string (Supabase -> Connect)').Trim()
 $conn = $conn -replace ':\[YOUR-PASSWORD\]@', '@'
+if ($conn -match '^(postgres(ql)?://[^:/@]+):[^@]+@') {     # a real password pasted in: never pass it on the command line
+  $conn = $conn -replace '^(postgres(ql)?://[^:/@]+):[^@]+@', '$1@'
+  Write-Host 'The password was removed from the connection string; type it at the next prompt instead.'
+}
 if ($conn -notmatch '^postgres(ql)?://') { throw 'That does not look like a connection string (it should start with postgresql://).' }
 if ($conn -notmatch 'sslmode=') { $conn += $(if ($conn.Contains('?')) { '&' } else { '?' }) + 'sslmode=require' }
 $secure = Read-Host 'Database password (hidden)' -AsSecureString

@@ -134,7 +134,7 @@ Reports are limited per credential: 3 a day for each recovery code (current, or 
 | Deleted player marker (`deleted_players`, random ID only) | Kept | (as in v1.4) |
 | Other feedback | As in v1.4 (deleted with "Delete my data" by client ID) | `delete_player` |
 
-**After a rollback** (`supabase-rollback-v1.5.0.sql`): signed-in devices keep playing on their device keys, and recovery codes work everywhere. A player saved to an account who has lost every credential can't sign in, because the Account section is gone. To help them:
+**After a rollback** (`supabase-rollback-v1.5.0.sql`): signed-in devices keep playing on their device keys, and recovery codes work everywhere. On a signed-in device, the v1.4.1 screen shows `player id.device key` as the "recovery code". It works, but it stops working if the device is signed out or unused for 180 days, so treat it as temporary and use step 3 below for a real code. A player saved to an account who has lost every credential can't sign in, because the Account section is gone. To help them:
 
 1. Ask for the account's email address and the player's leaderboard name. Check them together: `select u.email, p.handle, p.player_id from auth.users u join player_accounts a on a.user_id = u.id join players p on p.player_id = a.player_id where u.email = '<email>';`.
 2. Reply only to that email address, asking them to confirm the request (this proves they control it).
@@ -144,7 +144,7 @@ Reports are limited per credential: 3 a day for each recovery code (current, or 
 
 ## Backup and restore
 
-The project is on Supabase's Free plan, which has **no scheduled backups**. A backup is something you make yourself, on your Windows computer, with `supabase/backup/backup.ps1`. It is read-only on the database. It was tested by backing up and restoring into a separate database that starts like a new Supabase project. Every row, function, view, trigger, constraint, index, RLS policy and grant came back identical, and the restored copy passed the game's test suites.
+The project is on Supabase's Free plan, which has **no scheduled backups**. A backup is something you make yourself, on your Windows computer, with `supabase/backup/backup.ps1`. It is read-only on the database. How it was tested: on a local server laid out like Supabase (`postgres` is not a superuser; Supabase's own roles and their default privileges, extensions, sign-in and cron schemas). The whole round trip ran as `postgres`, before and after the v1.5.0 migration. Every row, function, view, trigger, constraint, index, RLS policy, grant and default privilege came back identical. The restored copies passed the game's test suites, and the v1.5.0 migration then ran on the restored v1.4.1 copy with every verify check passing. The local tools are version 16, production is 17, and the commands are the same. It has not yet been run against real Supabase: the rehearsal in "Deploying v1.5.0" (step 2) does that.
 
 **What a backup contains:** the `public` schema (tables, views, functions, triggers, RLS policies, grants, default privileges), every row in it, and the sign-in accounts (`auth.users`, `auth.identities`). **What it does not contain** (not in any database backup): Auth settings, SMTP and email templates, API keys, Edge Functions and their secrets, sign-in sessions (people sign in again; device keys and recovery codes keep working), and pg_cron's schedule (the restore recreates it).
 
@@ -167,7 +167,7 @@ Supabase documents restoring a dump into a new project only. Don't restore over 
 
 **Restoring into a new project**
 1. Create a new Supabase project (Free plan allows two).
-2. Run `powershell -ExecutionPolicy Bypass -File restore.ps1 -Backup <the spellbound-backup-... folder>` and give it the new project's Session pooler string and password. It refuses a project that already has tables. It restores in one transaction (all or nothing), turns on pg_cron and recreates the maintenance schedule if the backup has v1.5.0, then compares the result with the backup's fingerprint and says whether every item matches.
+2. Run `powershell -ExecutionPolicy Bypass -File restore.ps1 -Backup <the spellbound-backup-... folder>` and give it the new project's Session pooler string and password. It refuses a project that already has tables. It skips the dump's statements about the `public` schema itself and the default privileges of Supabase's own roles, which every new project already has. It restores in one transaction (all or nothing), turns on pg_cron and recreates the maintenance schedule if the backup has v1.5.0, then compares the result with the backup's fingerprint and says whether every item matches.
 3. In the new project, redo what a backup doesn't hold:
    - Authentication → Sign In / Providers → Email: Confirm email on, email OTP length 6, expiry 600 seconds, secure email change on.
    - Authentication → Emails → SMTP: host `smtp.resend.com`, port 465, user `resend`, password = the Resend API key, sender `play@mail.cicciari.com`, name Spellbound Chess. The two templates ("Magic link or OTP", "Confirm sign up") have the subject `Your Spellbound Chess code: {{ .Token }}` and a body showing the code.
@@ -177,17 +177,21 @@ Supabase documents restoring a dump into a new project only. Don't restore over 
 
 ## Deploying v1.5.0
 
-Production stays unchanged until step 4. Stop at any step that doesn't pass.
+Production stays unchanged until step 6. Stop at any step that doesn't pass, and report what you saw.
 
-1. **Backup** (above), then send the backup folder to Claude. Claude restores it into a separate local database and compares the fingerprints. Go on only when every item matches.
-2. **Snapshot (optional):** run `supabase-snapshot-before-v1.5.0.sql` in the SQL editor.
-3. **Note the starting point:** `select count(*) from players;` (it was 3).
-4. **Migrate:** run `supabase-update-v1.5.0.sql` in the SQL editor. One transaction: if it fails, nothing changed (stop and report the error). It also turns on pg_cron and schedules the hourly maintenance.
-5. **Verify:** run `supabase-verify-v1.5.0.sql`. Every row must say PASS, and the player count must match step 3. If anything fails, run the rollback.
-6. **The old game still works:** on the live site (still v1.4.1), play a rated game and check that it saves (leaderboard) and that runes are earned.
-7. **Release:** mark the pull request ready and merge it. GitHub Pages updates in a minute or two. Open https://luigicicciari.github.io/spellbound-chess/config.js and check it says `appVersion: '1.5.0'`, then hard-refresh the game. Guests see no change (accounts are hidden).
-8. **Hidden-launch checks** with `?accounts=1` and a disposable email: sign in (you type the code), save a guest player, open it on a second device, sign that device out, check that the signed-out device can't save, try the same inside the Tableau embed, and delete the test account. Afterwards `feedback` has no `maintenance` item, and `admin_maintenance_status()` shows a recent run.
-9. **First week:** the weekly check (above) every day.
+1. **Backup** (see "Backup and restore"). Run `backup.ps1` from your Downloads folder, so the backup lands there and Claude can read it.
+2. **Rehearse the restore** in a temporary second Supabase project (Free plan allows two). Create it (any name, same region), run `restore.ps1` against it and check that it reports every item as matching. This is the only test of the backup on real Supabase. Then delete the temporary project (Project Settings → General → Delete project). Go on only if the restore matched.
+3. **Snapshot (optional):** run `supabase-snapshot-before-v1.5.0.sql` in the SQL editor of the live project.
+4. **Note the starting point:** `select count(*) from players;` (it was 3).
+5. **Check nothing changed since the backup:** no one has played since step 1, or make a new backup.
+6. **Migrate:** run `supabase-update-v1.5.0.sql` in the SQL editor. It is one transaction: if it fails, nothing changed (stop and report the error). It also turns on pg_cron and schedules the hourly maintenance.
+7. **Verify:** run `supabase-verify-v1.5.0.sql`. Every row must say PASS, and the player count must match step 4. If something fails, run `supabase-rollback-v1.5.0.sql` and stop.
+8. **The old game still works:** on the live site (still v1.4.1), play a rated game and check that it saves (leaderboard) and that runes are earned.
+9. **Release:** mark the pull request ready and merge it. GitHub Pages updates in a minute or two. Open https://luigicicciari.github.io/spellbound-chess/config.js and check it says `appVersion: '1.5.0'`, then hard-refresh the game. Guests see no change (accounts are hidden).
+10. **Hidden-launch checks** with `?accounts=1` and a disposable email: sign in (you type the code), save a guest player, open it on a second device, sign that device out and check it can no longer save, try the same inside the Tableau embed, then delete the test account. Afterwards, `feedback` has no `maintenance` item and `admin_maintenance_status()` shows a run in the last two hours.
+11. **First week:** do the weekly check (Maintainer notes) every day.
+
+**If something goes wrong after step 6:** the game misbehaves → `supabase-rollback-v1.5.0.sql`, then revert the merge. Data damaged → restore the step-1 backup into a new project ("Backup and restore").
 
 ## Tableau Public
 
