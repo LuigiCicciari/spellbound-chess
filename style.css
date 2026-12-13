@@ -190,7 +190,7 @@ body.is3d .board-col { position: relative; }
 body.is3d .tray { position: absolute; left: 14px; width: auto; z-index: 2; background: rgba(27,28,34,.55); border-radius: 8px; padding: 0 6px; }
 body.is3d .tray:empty { display: none; }
 body.is3d #trayTop { top: 10px; }
-body.is3d #trayBottom { bottom: 50px; }
+body.is3d #trayBottom { bottom: calc(var(--slh, 42px) + 8px); }   /* just above the status line, however tall it is */
 body.is3d .stage { padding: 8px 16px; gap: 12px; }
 
 /* clocks: big badges in the board's corners (opponent top, you bottom) */
@@ -288,7 +288,7 @@ a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items
   .mode-btn { min-height: 40px; }
   .clock-badge { font-size: 16px; padding: 4px 9px; right: 8px; }
   .clock-badge.them { top: 8px; } .clock-badge.me { bottom: 8px; }
-  body.is3d #trayBottom { bottom: 8px; }
+  body.is3d #trayBottom { bottom: calc(var(--slh, 0px) + 8px); }
   .review-bar { left: 6px; right: 6px; top: 6px; padding: 6px 8px; font-size: 13px; gap: 6px; }
   .review-bar #reviewText { min-width: 100%; }
   .review-btns { width: 100%; } .review-btns .btn { flex: 1; padding: 6px; }
@@ -538,6 +538,10 @@ body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, 
 #confirmText { overflow-wrap: anywhere; }
 
 /* v1.6 polish: camera reset button over the 3D board */
-.cam-reset { position: absolute; left: 10px; bottom: 10px; z-index: 3; width: 36px; height: 36px; border-radius: 50%;
+.cam-reset { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; z-index: 3; width: 36px; height: 36px; border-radius: 50%;
   border: 1px solid rgba(216,210,196,0.35); background: rgba(27,28,34,0.72); color: #ECE8DF; font-size: 18px; line-height: 1; cursor: pointer; }
 .cam-reset:hover, .cam-reset:focus-visible { background: rgba(37,38,46,0.92); border-color: #8EC5E8; }
+/* v1.6 polish: the next goal in the runes card */
+.next-goal { flex: 1; min-width: 0; margin: 4px 8px 0 0; padding: 5px 10px; border-radius: 8px; background: rgba(142,197,232,0.08); border: 1px solid rgba(142,197,232,0.22);
+  font-size: 13px; line-height: 1.35; color: #ECE8DF; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
+.next-goal .ng-go { white-space: nowrap; font-weight: 600; }

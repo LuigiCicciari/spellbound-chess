@@ -69,6 +69,10 @@
     : !webglOK() ? 'this window has WebGL (3D graphics) turned off' : window.SB3DError || null;
   if (!R) { $('board3d').hidden = true; svg.style.display = ''; R = window.SBRender.create(svg); }
   const boardEl = R.el || svg;
+  { // the captured-pieces tray sits just above the status line; the line can wrap to two rows on phones
+    const sl = document.querySelector('.statusline');
+    if (sl && window.ResizeObserver) new ResizeObserver(() => sl.parentElement.style.setProperty('--slh', sl.offsetHeight + 'px')).observe(sl);
+  }
   if (/[?&]debug3d\b/.test(location.search)) window.SBR = R;   // test hook for staging animations; nothing reads it
   $('viewBtn').hidden = !R.is3D;
   document.body.classList.toggle('is3d', !!R.is3D);
@@ -79,7 +83,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.5.2');
+    worker = new Worker('engine.worker.js?v=1.5.3');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -2499,11 +2503,52 @@
     const played = r.lastDay === today;
     $('twNote').textContent = r.bonusDay !== today ? 'First game or puzzle today: double runes.'
       : played ? `Played today. Back tomorrow for day ${st + 1}.` : '';
+    if (window.SBPolish) { renderNextGoal(r, today); $('twNote').hidden = true; }      // the goal line says it instead
     // v1.3.1: unnamed players keep rewards in this browser only; a name saves them online
     $('twSave').hidden = rwOnline() || !window.SBLadder.isLiveConfigured() || !r.earned;
     $('twBuy').title = 'Rune shop: embers, stone styles and boards';
     applyTheme(r);
   }
+  /* ---------- polish: the next goal, one line, always in view ----------
+     Picks the single most useful thing to do next from what the game already tracks (the shop, today's puzzle, today's
+     quests, the levels you've beaten, your streak) and makes it one tap away. Nothing new to earn: it only connects them. */
+  function nextGoal(r, today) {
+    const lv = (r.extra && r.extra.lv) || [], badges = (r.extra && r.extra.b) || {}, dbl = r.bonusDay !== today;
+    const unowned = SHOP.filter((x) => x.price > 0 && x.kind !== 'ember' && !owns(r, x.id)).sort((a, b) => a.price - b.price);
+    const cheapest = unowned[0];
+    if (cheapest && r.runes >= cheapest.price) return { text: `🛍 You have enough runes for ${cheapest.name}.`, go: 'Open the Shop', act: () => $('twBuy').click() };
+    const forShop = cheapest && cheapest.price - r.runes <= 150 ? ` · ${(cheapest.price - r.runes).toLocaleString()} more ✦ for ${cheapest.name}` : '';
+    const h = puzzleHistory()[puzzleDay()];
+    if (!(h && h.solved !== undefined)) return { text: `🧩 Today's puzzle: up to ${dbl ? 60 : 30} ✦${dbl ? ' (double today)' : ''}${forShop}`, go: 'Play it', act: () => $('puzzleBtn').click() };
+    const q = questState(r), open = todaysQuests().filter((x) => !q.done.includes(x.id))
+      .map((x) => ({ x, n: q.p[x.id] || 0 })).sort((a, b) => b.n / b.x.goal - a.n / a.x.goal);
+    if (open.length) {
+      const { x, n } = open[0], left = open.length === 1 ? ` + the ${CHEST_RUNES} ✦ chest` : '';
+      return { text: `📜 ${x.text}${x.goal > 1 ? ` (${n}/${x.goal})` : ''}: +${QUEST_RUNES} ✦${left}`, go: 'Quests', act: () => $('twQuests').click() };
+    }
+    const next = Math.min(7, (lv.length ? Math.max(...lv) : 0) + 1);
+    if (!lv.includes(next)) {
+      const badge = next === 4 && !badges.level4 ? ' and the 🗿 Stone breaker badge' : next === 7 && !badges.level7 ? ' and the 👑 Guardian slayer badge' : '';
+      const name = (($('level').options[next - 1] || {}).text || `Level ${next}`).replace(/\s*\(.*\)/, '');
+      return { text: `⚔ Beat ${name}: +${10 + 5 * next} ✦${badge}${forShop}`, go: `Play Level ${next}`,
+        act: () => { $('level').value = String(next); settings.level = next; saveSettings(); level = next; toast(`Level ${next} is set for your next game.`); } };
+    }
+    const st = streakToday(r);
+    return { text: r.lastDay === today ? `🔥 Come back tomorrow for a ${st + 1}-day streak${forShop}` : `🔥 Play a game to keep your ${st}-day streak${forShop}`, go: '', act: null };
+  }
+  function renderNextGoal(r, today) {
+    let box = $('nextGoal');
+    if (!box) {
+      box = document.createElement('div'); box.id = 'nextGoal'; box.className = 'next-goal';
+      box.innerHTML = '<span class="ng-text"></span> <button type="button" class="link ng-go"></button>';
+      $('twNote').before(box);                                          // in the note's place, beside the ? button
+      box.querySelector('.ng-go').addEventListener('click', () => { const g = box._goal; track('next-goal'); if (g && g.act) g.act(); });
+    }
+    const g = nextGoal(r, today); box._goal = g;
+    box.querySelector('.ng-text').textContent = g.text;
+    const btn = box.querySelector('.ng-go'); btn.textContent = g.go ? g.go + ' →' : ''; btn.hidden = !g.go;
+  }
+
   /* ---------- the rune shop (v1.4.1) ----------
      Embers, plus a few stone styles and boards. Looks only: every style has the same shapes, sizes, rune colours and
      hit areas, white stays light and black stays dark, and only you see your choice (your opponent sees theirs).
