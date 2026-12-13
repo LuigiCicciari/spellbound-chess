@@ -515,3 +515,24 @@ body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, 
 .sw-stone { width: 18px; height: 22px; border-radius: 9px 9px 4px 4px; border: 2px solid; display: inline-block; }
 .sw-board { width: 30px; height: 30px; border-radius: 4px; display: inline-block; background-size: 50% 50% !important; border: 1px solid var(--line); }
 .dialog.shop { max-height: calc(100dvh - 24px); overflow-y: auto; }
+
+/* v1.5.0 account section (inside the name dialog) */
+.account #accountPanel { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.acct-row { display: flex; gap: 8px; align-items: center; }
+.acct-row.wrap { flex-wrap: wrap; }
+.acct-row input { flex: 1; min-width: 0; }
+.acct-form { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.acct-form textarea { width: 100%; }
+.acct-devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.acct-code { display: block; word-break: break-all; user-select: all; font-size: 12px; padding: 4px 6px; border: 1px dashed var(--line); border-radius: 6px; margin-top: 4px; }
+.acct-msg { font-size: 13px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); }
+.acct-msg.ok { border-color: rgba(127,184,216,.6); }
+.acct-msg.error { border-color: rgba(242,142,43,.7); }
+.acct-msg .spinner { display: inline-block; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: acctspin .8s linear infinite; vertical-align: -1px; }
+@keyframes acctspin { to { transform: rotate(360deg); } }
+.acct-notices { display: flex; flex-direction: column; gap: 6px; }
+.acct-notice { font-size: 13px; padding: 6px 8px; border-left: 3px solid #E8C66A; background: rgba(232,198,106,.08); border-radius: 4px; }
+.link.danger { color: #F28E2B; }
+.switch-hold { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center;
+  background: var(--bg, #14121a); color: var(--fg, #eee); font: 16px/1.5 system-ui, sans-serif; z-index: 9999; }
+#confirmText { overflow-wrap: anywhere; }

@@ -37,6 +37,7 @@ Built to be shown on Tableau Public through a Web Page object, with the game hos
 - ✦ **Runes and streaks** (v1.3): finishing games, puzzles and friend games earns runes (more for wins at higher levels; games under 10 moves earn none), the first game each day earns double, and any day you play keeps your 🔥 play streak, with bonus runes at 3, 7, 14, 30 and 100 days. Runes buy embers (up to 2): an ember relights the streak flame after a missed day, automatically. Names are unique, ignoring capitals (v1.3.2). Kept in the browser and, for named players, saved online (v1.3.1, `supabase-update-v1.3.1.sql`) so they follow the player to other devices via the recovery code; never bought with money
 - 📜 **Daily quests and badges** (v1.4): three quests a day, the same for everyone (win a game, give 5 checks, capture with knights, castle, solve the puzzle…), 15 runes each and a 40-rune chest for all three; 16 badges (first win, checkmate, beat Level 7, beat every level, 7- and 30-day streaks, flawless puzzle, friend games…) worth 25 runes each. Saved online with the runes for named players and merged across devices (`supabase-update-v1.4.0.sql`)
 - 🛍 **Rune shop** (v1.4.1): spend runes on embers, two stone styles (Frost & Deepwater, Pale Jade & Forest) and two boards (Grey Marble, Mossy Ruins). Looks only: the same shapes, sizes, rune colours and hit areas, white stays light and black stays dark, and each player sees only their own choice. Purchases go through the server (`rewards_buy`), which checks the price and balance and charges once even if the answer is lost or two devices buy at once. Every reward save carries a transaction ID, so a retry is never counted twice, and a generous daily rune limit (2,000, set in `reward_config`) counts the day in the player's own time zone. No real-money purchases
+- 🔑 **Optional accounts** (v1.5.0, shown with `?accounts=1` while it is tested): sign in with an email and a 6-digit code (no password) from the ✎ name dialog, and your player follows you to any browser, Tableau or a future app. An account points at your existing player; nothing is merged or copied. Each device gets its own key that can be signed out on its own; "Sign out other devices" and "New backup code" need a fresh emailed code. Recovery codes keep working as a backup. Guests play exactly as before
 - 👥 **Play a friend** (v1.2): turn-based games by link, like Words With Friends. Create a challenge (pick White, Black or Random), share the link, and you each move whenever you have time; the page checks for the other player's move every 20 seconds and whenever you come back to it, and an orange dot on 👥 shows when it's your turn in any game. Draw offers, resign, rematch (colours swap), and a "Nudge" message to send. A challenge link expires after 7 days; a game with no move for 14 days goes to the player who was waiting; up to 20 games at once. Not rated, no clock, no undo or hints. Needs a leaderboard name. Every move goes through the `friend` Edge Function, which replays the game with the game's own rules before the database saves it
 - 🧩 **Daily puzzle**: one position a day, the same for everyone (new at midnight UTC). The stones play their move, you find the winning line; a wrong move is a slip and you try again (the piece shakes its head and a message says so); after 3 slips a Hint shows which piece to move (it counts as a slip); a short explainer appears before your first puzzle; any move that gives checkmate counts. Mondays are easiest and Sundays hardest. You get your time, slips, a day streak and a result to share; named players appear on the PUZZLE leaderboard tab (first-try solves first, then fastest). The puzzle server checks the line and the database keeps the time from when the puzzle first opens (a solve under 3 seconds is refused), so a time can't simply be typed in. Slips are counted by the browser, and a determined cheater could still read the answer: the board is for fun, not proof
 
@@ -64,6 +65,7 @@ Each browser also replays its games' moves and refuses to submit any that are il
 | `render3d.js` | 3D board, original stone warriors and battle animation ([three.js](https://threejs.org), MIT, loaded from jsDelivr) |
 | `render.js` | Flat SVG board, used when 3D isn't available |
 | `audio.js` | Sound effects made with WebAudio (no audio files) |
+| `account.js` | Accounts (v1.5.0): the sign-in client (Supabase Auth's email code API), where credentials are kept, anonymous diagnostics, the guarded store that stops a stale tab writing a player's data, and parking/switching profiles on a device |
 | `ladder.js` | Saving games, verification, Elo, and the leaderboard |
 | `main.js` | Game flow and controls |
 | `config.js` | Supabase settings (empty = local mode) |
@@ -77,6 +79,9 @@ Each browser also replays its games' moves and refuses to submit any that are il
 
 Newest first. Each one is run once in Supabase → SQL Editor, after the ones before it.
 
+- `supabase-snapshot-before-v1.5.0.sql`: optional, after the backup. An in-database snapshot (rows and function definitions in a private `backup_v141` schema) for looking up old values. **Not a backup**: no policies, grants, constraints or sign-ins, and it is lost with the project. The backup is `supabase/backup/` (see "Backup and restore")
+- `supabase-verify-v1.5.0.sql`: run right after the update. Checks grants and RLS as the real `anon` and `authenticated` roles, the patched secret checks and the maintenance schedule; every row should say PASS
+- `supabase-update-v1.5.0.sql`: Optional accounts: `player_accounts` (one account ↔ one player), `player_keys` (revocable device keys), `player_key_ok()` used by the 5 functions that check a secret, fresh-sign-in checks (`account_ctx`, action-bound re-verification), notices, disputes, the account log, deletion jobs, anonymous diagnostics, and `account_maintenance()` scheduled hourly with pg_cron (retention and deletion retries). `supabase-rollback-v1.5.0.sql` is a compatibility rollback: it removes what browsers can call for accounts and keeps data, device keys and scheduled maintenance
 - `supabase-update-v1.4.1.sql`: Safer rewards and the shop: `reward_txns` ledger (each save and purchase ID counted once), `rewards_buy`, `reward_items` (prices), `reward_config` (`daily_cap`), the player's stored time zone. `supabase-rollback-v1.4.1.sql` undoes the functions
 - `supabase-update-v1.4.0.sql`: Quests, badges (and later unlocks) saved online: `rewards_merge_extra()` merges each device's progress so nothing earned is lost
 - `supabase-update-v1.3.2.sql`: Unique player names: renames existing duplicates (Filippo2), refuses taken names, `handle_available()` for the name box
@@ -85,6 +90,108 @@ Newest first. Each one is run once in Supabase → SQL Editor, after the ones be
 - `supabase-update-v1.2.0.sql`: Friend games: `friend_games` and `friend_moves` tables (no browser access) and the functions the `friend` Edge Function calls; Delete my data also ends or empties the player's friend games
 - `supabase-update-v1.0.sql`, `-v1.1.sql`: v1.0: only the Edge Function can save games. v1.1: puzzle results table, leaderboard view and streaks. v1.1.1: 3-second floor on solved times; hidden players left out of puzzle history. v1.1.3: private feedback table, 5 messages a day per browser
 - `supabase-update-v0.4.sql`, `-v0.5.sql`, `-v0.6.1.sql`: One-time database updates (v0.5 adds the players table and the secure save function; v0.6.1 checks that results match how the game ended, filters names on the server, and adds a `hidden` switch)
+
+## Maintainer notes: accounts (v1.5.0)
+
+Everything below runs in Supabase → SQL Editor. Nothing here is reachable from the game.
+
+**Helping a player who can't get back in.** Ask for the reference shown on the error screen and roughly when it happened. Look at `account_diag` around that time for the step and error type, then at the player's `account_events` and `player_secret_history`. If they still have a recovery code (current or past), the dispute steps below apply.
+
+**A disputed account link** (a `link_disputes` row; it is also copied into `feedback` with `where_from = 'dispute'`):
+
+1. Read the dispute, then the player's `account_events`, `player_secret_history` and `player_keys`.
+2. To stop credential changes while you look into it: `select admin_hold('<player_id>', now() + interval '7 days', 'reason');`. Play continues.
+3. Work out who held the code first: which code each side has (`code_version` is `code:` plus the first 16 characters of the code's SHA-256, or `key:` plus a device key id; compare with `player_secret_history.secret_hash` and `players.secret_hash`), when each code was valid, which devices played the rated games before the link, and each device's first and last use.
+4. Email both contacts. Ask the reporter for things only the owner would know (recent opponents, rating, device).
+5. If the link was wrong: `select admin_unlink('<player_id>', 'reason');` then `select admin_restore_code('<player_id>', <history id the reporter holds>);`. The reporter's device plays again at once and can save the player to its own account.
+6. If the link was right: `select admin_release_hold('<player_id>');`, set `status = 'rejected'` and reply.
+7. Record the outcome in `link_disputes.resolution` (and `status = 'upheld'` or `'rejected'`; `resolved_at` is set for you, and the 365-day retention starts then).
+
+Reports are limited per credential: 3 a day for each recovery code (current, or replaced within 180 days) and each device key, and 10 a day per player in all. A report never restricts the account; only `admin_hold` does.
+
+**Weekly check (daily in the first week after launch).** In the Table Editor, open `feedback` and read the rows where `done` is false. Reports about account links arrive there (`where_from = 'dispute'`), and so do account deletions that need a person (`where_from = 'maintenance'`). Maintenance adds one item when a deletion is still unfinished after a day, has failed 10 times, or was refused because the account has a player. Then run `select public.admin_maintenance_status();` and check that `last_run` is within the last two hours. Nothing emails you, so this check is how problems get noticed.
+
+**Is maintenance running?** `select public.admin_maintenance_status();` shows the last run, what it deleted, open disputes, and any account deletion whose sign-in removal failed 10 times (`deletions_exhausted`, with the last error). Runs are listed in `maintenance_runs`, and pg_cron's own history is in Supabase → Integrations → Cron. To run it by hand: `select public.account_maintenance();`.
+
+**A deletion that is stuck** (a `maintenance` item in `feedback`, or `deletions_exhausted` is not empty): the player is already deleted and the account can't be used. Fix the cause shown in `last_error`, delete the user in Supabase → Authentication → Users, then `update account_deletions set auth_deleted_at = now() where user_id = '<id>';`. The privacy policy promises this within 30 days of the request. `has_player` means the account has a player linked again, which shouldn't happen. Don't delete it: find out how. Mark the feedback item done when it's finished.
+
+**What is kept, and for how long**
+
+| Data | Deleted when | By |
+|---|---|---|
+| Player, rating, games, puzzles, rewards, purchases, friend-game links | "Delete my data" / "Delete account" (immediately) | `player_purge` |
+| Email address and sign-in sessions (Supabase Auth) | "Delete account", same step; retried if it fails | `account_delete_auth`, `account_maintenance` |
+| Link between account and player | With the player or the account (cascade) | foreign keys |
+| Device keys | With the player. A signed-out key is deleted 90 days after sign-out. A key unused for 180 days stops working and is deleted at 270 days. | cascade, `account_maintenance` |
+| Hashes of replaced backup codes | With the player, or 180 days after replacement | cascade, `account_maintenance` |
+| Notices | With the player, or after 90 days | cascade, `account_maintenance` |
+| Account log (`account_events`) | With the player and with the account, or after 365 days | `player_purge`, `account_confirm`, `account_maintenance` |
+| Requests for protected steps (`account_actions`) | With the account, except the confirmed deletion request. Unused requests a day after they expire; others 30 days after confirmation. | `account_confirm`, `account_maintenance` |
+| Disputes and their feedback copy | Not with the player. Kept while open, then 365 days after resolution. | `account_maintenance` |
+| Deletion jobs | 30 days after the sign-in is removed (an unfinished one stays and is reported) | `account_maintenance` |
+| Diagnostics (`account_diag`, anonymous) | After 30 days | `account_maintenance` |
+| Maintenance run log | After 30 days | `account_maintenance` |
+| Deleted player marker (`deleted_players`, random ID only) | Kept | (as in v1.4) |
+| Other feedback | As in v1.4 (deleted with "Delete my data" by client ID) | `delete_player` |
+
+**After a rollback** (`supabase-rollback-v1.5.0.sql`): signed-in devices keep playing on their device keys, and recovery codes work everywhere. On a signed-in device, the v1.4.1 screen shows `player id.device key` as the "recovery code". It works, but it stops working if the device is signed out or unused for 180 days, so treat it as temporary and use step 3 below for a real code. A player saved to an account who has lost every credential can't sign in, because the Account section is gone. To help them:
+
+1. Ask for the account's email address and the player's leaderboard name. Check them together: `select u.email, p.handle, p.player_id from auth.users u join player_accounts a on a.user_id = u.id join players p on p.player_id = a.player_id where u.email = '<email>';`.
+2. Reply only to that email address, asking them to confirm the request (this proves they control it).
+3. `select public.admin_issue_code('<player_id>', 'verified by email <date>');` returns a new recovery code once. Send it only to that address. Their old code stops working; signed-in devices keep working.
+4. To sign out a lost device as well: `select public.admin_revoke_keys('<player_id>', 'lost device');`.
+
+
+## Backup and restore
+
+The project is on Supabase's Free plan, which has **no scheduled backups**. A backup is something you make yourself, on your Windows computer, with `supabase/backup/backup.ps1`. It is read-only on the database. How it was tested: on a local server laid out like Supabase (`postgres` is not a superuser; Supabase's own roles and their default privileges, extensions, sign-in and cron schemas). The whole round trip ran as `postgres`, before and after the v1.5.0 migration. Every row, function, view, trigger, constraint, index, RLS policy, grant and default privilege came back identical. The restored copies passed the game's test suites, and the v1.5.0 migration then ran on the restored v1.4.1 copy with every verify check passing. The local tools are version 16, production is 17, and the commands are the same. It has not yet been run against real Supabase: the rehearsal in "Deploying v1.5.0" (step 2) does that.
+
+**What a backup contains:** the `public` schema (tables, views, functions, triggers, RLS policies, grants, default privileges), every row in it, and the sign-in accounts (`auth.users`, `auth.identities`). **What it does not contain** (not in any database backup): Auth settings, SMTP and email templates, API keys, Edge Functions and their secrets, sign-in sessions (people sign in again; device keys and recovery codes keep working), and pg_cron's schedule (the restore recreates it).
+
+**One-time setup:** install the PostgreSQL 17 command-line tools. The database is Postgres 17, and older tools refuse it. Use the EDB installer for PostgreSQL 17 (https://www.enterprisedb.com/downloads/postgres-postgresql-downloads) and tick only **Command Line Tools**. No database server is needed.
+
+**Making a backup**
+1. In Supabase, click **Connect**, choose **Session pooler**, and copy the connection string. If you don't know the database password, reset it in Project Settings → Database. Nothing in the game uses that password.
+2. Put the `supabase/backup` folder on your computer (it has `backup.ps1`, `restore.ps1`, `acl-export.sql` and `fingerprint.sql`). In PowerShell, in that folder, run `powershell -ExecutionPolicy Bypass -File backup.ps1`. Paste the connection string, then type the password (hidden).
+3. It writes `spellbound-backup-<date>/` next to the script and lists the rows per table. Copy that folder somewhere else as well (USB drive or cloud storage). It contains player data and sign-in emails, so keep it private.
+
+**Which recovery for which problem**
+
+| Problem | Recovery | Time |
+|---|---|---|
+| The migration fails while it runs | Nothing to do: it is one transaction, so nothing changed | none |
+| The migration ran, but the game misbehaves | `supabase-rollback-v1.5.0.sql` (a compatibility rollback: keeps data and device keys), then revert the GitHub release | minutes |
+| Data is damaged or the project is lost | Restore the backup into a **new** Supabase project (below) | about an hour |
+
+Supabase documents restoring a dump into a new project only. Don't restore over the live project.
+
+**Restoring into a new project**
+1. Create a new Supabase project (Free plan allows two).
+2. Run `powershell -ExecutionPolicy Bypass -File restore.ps1 -Backup <the spellbound-backup-... folder>` and give it the new project's Session pooler string and password. It refuses a project that already has tables. It skips the dump's statements about the `public` schema itself and the default privileges of Supabase's own roles, which every new project already has. It restores in one transaction (all or nothing), turns on pg_cron and recreates the maintenance schedule if the backup has v1.5.0, then compares the result with the backup's fingerprint and says whether every item matches.
+3. In the new project, redo what a backup doesn't hold:
+   - Authentication → Sign In / Providers → Email: Confirm email on, email OTP length 6, expiry 600 seconds, secure email change on.
+   - Authentication → Emails → SMTP: host `smtp.resend.com`, port 465, user `resend`, password = the Resend API key, sender `play@mail.cicciari.com`, name Spellbound Chess. The two templates ("Magic link or OTP", "Confirm sign up") have the subject `Your Spellbound Chess code: {{ .Token }}` and a body showing the code.
+   - Edge Functions: deploy `friend`, `puzzle` and `submit-game` from `supabase/functions/`. Set the secret `SPELLBOUND_PUBLIC_KEY` to the new project's publishable key (otherwise they use the old one), and `SPELLBOUND_PUZZLES_URL` only if the puzzle file moved.
+   - `config.js`: `supabaseUrl` and `supabaseAnonKey` (the new publishable key). Publish it through GitHub.
+4. Run `supabase-verify-v1.5.0.sql` in the new project (for a v1.5.0 backup), and play a game.
+
+## Deploying v1.5.0
+
+Production stays unchanged until step 6. Stop at any step that doesn't pass, and report what you saw.
+
+1. **Backup** (see "Backup and restore"). Run `backup.ps1` from your Downloads folder, so the backup lands there and Claude can read it.
+2. **Rehearse the restore** in a temporary second Supabase project (Free plan allows two). Create it (any name, same region), run `restore.ps1` against it and check that it reports every item as matching. This is the only test of the backup on real Supabase. Then delete the temporary project (Project Settings → General → Delete project). Go on only if the restore matched.
+3. **Snapshot (optional):** run `supabase-snapshot-before-v1.5.0.sql` in the SQL editor of the live project.
+4. **Note the starting point:** `select count(*) from players;` (it was 3).
+5. **Check nothing changed since the backup:** no one has played since step 1, or make a new backup.
+6. **Migrate:** run `supabase-update-v1.5.0.sql` in the SQL editor. It is one transaction: if it fails, nothing changed (stop and report the error). It also turns on pg_cron and schedules the hourly maintenance.
+7. **Verify:** run `supabase-verify-v1.5.0.sql`. Every row must say PASS, and the player count must match step 4. If something fails, run `supabase-rollback-v1.5.0.sql` and stop.
+8. **The old game still works:** on the live site (still v1.4.1), play a rated game and check that it saves (leaderboard) and that runes are earned.
+9. **Release:** mark the pull request ready and merge it. GitHub Pages updates in a minute or two. Open https://luigicicciari.github.io/spellbound-chess/config.js and check it says `appVersion: '1.5.0'`, then hard-refresh the game. Guests see no change (accounts are hidden).
+10. **Hidden-launch checks** with `?accounts=1` and a disposable email: sign in (you type the code), save a guest player, open it on a second device, sign that device out and check it can no longer save, try the same inside the Tableau embed, then delete the test account. Afterwards, `feedback` has no `maintenance` item and `admin_maintenance_status()` shows a run in the last two hours.
+11. **First week:** do the weekly check (Maintainer notes) every day.
+
+**If something goes wrong after step 6:** the game misbehaves → `supabase-rollback-v1.5.0.sql`, then revert the merge. Data damaged → restore the step-1 backup into a new project ("Backup and restore").
 
 ## Tableau Public
 

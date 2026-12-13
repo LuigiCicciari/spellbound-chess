@@ -69,7 +69,7 @@
 
   /* ---------- storage ---------- */
   const LS_KEY = 'spellbound.games.v1';
-  const store = {
+  const store = root.SBStore || {                          // v1.5.0: the guarded store from account.js when loaded
     get(k, d) { try { const v = root.localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
     set(k, v) { try { root.localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage may be blocked */ } },
   };
@@ -81,6 +81,7 @@
     const c = cfg();
     const key = c.supabaseAnonKey.trim();
     const headers = { apikey: key, 'Content-Type': 'application/json' };
+    if (init && init.bearer) headers.Authorization = `Bearer ${init.bearer}`;   // v1.5.0: a signed-in account call
     // New publishable keys (sb_publishable_...) go in the apikey header only.
     // Older "anon" keys are JWTs (eyJ...) and also go in Authorization.
     if (key.startsWith('eyJ')) headers.Authorization = `Bearer ${key}`;
@@ -333,7 +334,24 @@
     } catch (e) { return { error: e.message || 'network error' }; }
   }
 
-  const api = { verify, compute, preview, board, levelBoard, save, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
+  /* ---------- accounts (v1.5.0) ----------
+     accountCall: a signed-in step (the database checks the session). deviceCall: the public key plus this device's own
+     credential. Both answer with the server's JSON, or { error: <category> } — never throw. */
+  async function accountCall(fn, args) {
+    if (!live()) return { error: 'auth_unavailable' };
+    let token = null;
+    try { token = await root.SBAuth.token(); } catch (e) { return { error: root.category(e) }; }
+    if (!token) return { error: 'not_signed_in' };
+    try { const r = await rest('rpc/' + fn, { method: 'POST', bearer: token, body: JSON.stringify(args || {}) }); return r === null ? { ok: true } : r; }
+    catch (e) { return { error: root.category(e), status: e.status || 0 }; }
+  }
+  async function deviceCall(fn, args) {
+    if (!live()) return { error: 'auth_unavailable' };
+    try { const r = await rest('rpc/' + fn, { method: 'POST', body: JSON.stringify(args || {}) }); return r === null ? { ok: true } : r; }
+    catch (e) { return { error: root.category ? root.category(e) : 'unknown', status: e.status || 0 }; }
+  }
+
+  const api = { accountCall, deviceCall, verify, compute, preview, board, levelBoard, save, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SBLadder = api;
 })(typeof window !== 'undefined' ? window : this);
