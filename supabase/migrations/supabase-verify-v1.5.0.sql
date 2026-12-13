@@ -68,7 +68,7 @@ begin
   exception when insufficient_privilege then reset role; ok := true; err := null; when others then reset role; ok := false; err := sqlerrm; end;
   insert into v150 values ('authenticated running admin_issue_code is refused', ok, err);
   -- 6. scheduled maintenance: installed, scheduled, and it runs
-  insert into v150 values ('pg_cron installed', to_regproc('cron.schedule') is not null, null);
+  insert into v150 values ('pg_cron installed', exists (select 1 from pg_extension where extname = 'pg_cron'), null);
   insert into v150 values ('maintenance scheduled hourly',
     exists (select 1 from cron.job where jobname = 'spellbound-account-maintenance' and command like '%account_maintenance%'), null);
   begin
