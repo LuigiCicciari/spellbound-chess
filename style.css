@@ -533,3 +533,5 @@ body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, 
 .acct-notices { display: flex; flex-direction: column; gap: 6px; }
 .acct-notice { font-size: 13px; padding: 6px 8px; border-left: 3px solid #E8C66A; background: rgba(232,198,106,.08); border-radius: 4px; }
 .link.danger { color: #F28E2B; }
+.switch-hold { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center;
+  background: var(--bg, #14121a); color: var(--fg, #eee); font: 16px/1.5 system-ui, sans-serif; z-index: 9999; }

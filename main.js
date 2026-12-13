@@ -10,6 +10,15 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } },
   };
   const switchRecovered = window.SBSwitch ? window.SBSwitch.recover() : null;   // finish or undo a half-done profile switch
+  // an interrupted switch is being finished (or can't be, for lack of storage): the game doesn't start on half a profile
+  if (switchRecovered === 'wait' || (window.SBSwitch && window.SBSwitch.blocked)) {
+    const box = document.createElement('div'); box.className = 'switch-hold'; box.setAttribute('role', 'status');
+    const blockedText = "This browser's storage is full, so a profile switch couldn't be finished. Nothing has been lost. Free some space (for example, clear other sites' data) and reload.";
+    box.textContent = window.SBSwitch.blocked ? blockedText : 'Finishing a profile switch…';
+    document.body.appendChild(box);
+    window.addEventListener('sb-switch-blocked', () => { box.textContent = blockedText; });
+    return;
+  }
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
     : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
   const fmt = (n) => Math.round(n).toLocaleString('en-US');
@@ -1203,6 +1212,7 @@
     offline: ["Can't reach the server. Your game is safe on this device.", 'Try again'],
     rate_limited: ['Too many codes asked for. Wait a minute, then try again.', 'Try again in a minute'],
     code_invalid: ["That code didn't match, or it has expired.", 'Send a new code'],
+    session_changed: ['You signed in or out in another Spellbound tab meanwhile. Nothing was changed here; please try again.', 'Try again'],
     code_expired: ['That code has expired.', 'Send a new code'],
     email_not_delivered: ["The email didn't send. Check the address.", 'Edit the email'],
     not_fresh: ["For your security, confirm it's you.", 'Send a new code'],
@@ -1245,10 +1255,21 @@
     if (!refusedChecking) { refusedChecking = true; checkNotices(true).finally(() => { refusedChecking = false; }); }
     return true;
   }
+  // every profile switch goes through here: a failure leaves the current profile as it was and says so
+  async function doSwitch(incoming, opts) {
+    try { await window.SBSwitch.switchTo(incoming, opts); return true; }
+    catch (e) {
+      const full = e && e.message === 'storage_full';
+      window.SBDiag.log('switch', 'failed', 'unknown', 0);
+      toast(full ? "This browser's storage is full, so the profile couldn't be switched. Nothing was changed. Free some space and try again."
+                 : "The profile couldn't be switched. Nothing was changed.", 8000);
+      return false;
+    }
+  }
   async function becomeGuestAfterRevoke() {
     track('device-revoked');
     window.SBDiag.log('sign_out', 'succeeded', 'revoked', 0);
-    await window.SBSwitch.switchTo(null, { markRevoked: true });     // unsent games, saves and purchases stay parked
+    if (!(await doSwitch(null, { markRevoked: true }))) return;     // unsent games, saves and purchases stay parked
     window.SBAuth.forget();
     location.replace(location.pathname + '?signedout=1');
   }
@@ -1256,7 +1277,9 @@
     try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
     setTimeout(() => toast('This device was signed out, so its player was put aside. Sign in again to bring it back.', 6000), 800);
   }
-  if (switchRecovered === 'overwritten') setTimeout(() => toast('Another open Spellbound tab changed your profile. It was put back; please close the other tabs.', 7000), 800);
+  // an older Spellbound tab (from before a profile switch) wrote over this profile: its changes were kept aside
+  setTimeout(() => { if (window.SBStore.foreignWrites && window.SBStore.foreignWrites())
+    toast('Another open Spellbound tab wrote to this profile. Its changes were kept aside and nothing was mixed; please close the other tabs.', 8000); }, 2500);
 
   // notices about this player (links, new devices, replaced codes, disputes), and whether this device's credential still works
   async function checkNotices(afterRefusal) {
@@ -1402,7 +1425,7 @@
     items['spellbound.profile'] = JSON.stringify(Object.assign(base, { player_id: r.player_id, secret: rec.key_secret, keyId: rec.key_id, cred: 'key',
       handle: r.handle, start: r.start_rating || 800, restored: true }));
     window.SBDiag.log('switch', 'started', null, 0);
-    await window.SBSwitch.switchTo({ player_id: r.player_id, items });
+    if (!(await doSwitch({ player_id: r.player_id, items }))) return;   // the link record stays, so this can be retried
     window.SBDiag.log('switch', 'succeeded', null, 0);
     store.set(LINK, null);
     location.replace(location.pathname + '?switched=1');
@@ -1449,7 +1472,7 @@
   async function acctApplyHighRisk(kind, rec) {
     if (kind === 'delete_account') {
       store.set(LINK, null);
-      await window.SBSwitch.switchTo(null, { discardOutgoing: true });
+      await doSwitch(null, { discardOutgoing: true });                // the account is gone either way
       window.SBAuth.forget(); track('data-deleted');
       location.replace(location.pathname + '?deleted=1'); return;
     }
@@ -1484,7 +1507,7 @@
       if (usesKey()) await window.SBLadder.deviceCall('device_sign_out', { p_player_id: profile.player_id, p_key_secret: profile.secret });
       await window.SBAuth.signOut('local'); return { ok: true };
     });
-    await window.SBSwitch.switchTo(null, { discardOutgoing: !(left || fl || (rp && (rp.runes || rp.extra))) });
+    if (!(await doSwitch(null, { discardOutgoing: !(left || fl || (rp && (rp.runes || rp.extra))) }))) return;
     location.replace(location.pathname + '?signedout=0');
   }
   async function acctDispute() {
@@ -1587,7 +1610,7 @@
     if (a === 'seen') { const seen = store.get(NOTICES_SEEN, []) || []; seen.push(Number(b.dataset.id)); store.set(NOTICES_SEEN, seen.slice(-200)); acct.notices = acct.notices.filter((n) => n.id !== Number(b.dataset.id)); return renderAccount(); }
     if (a === 'unpark') {
       if (hasProgress() && !(await confirmBox('Switch profiles?', `${profile.handle || 'This guest'} will be put aside, and the other profile loaded.`, { yes: 'Switch', no: 'Cancel' }))) return;
-      await window.SBSwitch.switchTo({ player_id: b.dataset.pid }); location.replace(location.pathname + '?switched=1'); return;
+      if (await doSwitch({ player_id: b.dataset.pid })) location.replace(location.pathname + '?switched=1'); return;
     }
     if (a === 'code-saved') { const l = store.get(LINK, null); if (l && l.kind === 'new_code') store.set(LINK, null); acct.newCode = null; return renderAccount(); }
     if (a === 'remove-parked') {
@@ -1628,7 +1651,7 @@
     const parked = window.SBSwitch ? window.SBSwitch.parkedItems(pid) : null;
     const items = parked ? Object.assign({}, parked) : {};
     items['spellbound.profile'] = JSON.stringify({ player_id: pid, secret, cred: 'recovery', start: profile.start || 800, restored: true, handle: '' });
-    if (window.SBSwitch) { await window.SBSwitch.switchTo({ player_id: pid, items }); location.replace(location.pathname + '?switched=1'); return; }
+    if (window.SBSwitch) { if (await doSwitch({ player_id: pid, items })) location.replace(location.pathname + '?switched=1'); return; }
     profile.player_id = pid; profile.secret = secret; profile.start = profile.start || 800; profile.restored = true;
     store.set('spellbound.profile', profile); syncRewards(); refreshLadder();
   };
@@ -2275,6 +2298,11 @@
     if (fl && fl.pid !== pid) { fl = null; store.set(RW_INFLIGHT, null); }   // another player's save (switched with a recovery code)
     if (!fl) {
       const r = rewards(), pend = store.get(RW_PENDING, null);
+      if (r.syncedFor && r.syncedFor !== pid) {
+        // another player's balance (written by an older tab): never sent as this player's; this player's comes from the server
+        if (window.SBStore && window.SBStore.keepAside) window.SBStore.keepAside('spellbound.rewards', JSON.stringify(r), r.syncedFor);
+        store.set(REWARDS, null); return syncRewards(true, true);
+      }
       if (r.syncedFor !== pid) fl = { pid, txn: newTxn(), init: { runes: r.runes, earned: r.earned, streak: r.streak, best: r.best, lastDay: r.lastDay, shields: r.shields, bonusDay: r.bonusDay, extra: r.extra || {} } };
       else if (hasPending(pend)) fl = { pid, txn: newTxn(), delta: Object.assign({}, pend, { extra: pend.extra ? (r.extra || {}) : undefined }), pend };
       else if (fetchOnly && !force && Date.now() - rwLastFetch < 60000) return true;

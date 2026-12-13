@@ -73,12 +73,15 @@ create table if not exists public.link_disputes (
   id           bigserial primary key,
   player_id    uuid not null,                       -- no foreign key: a dispute outlives the player's deletion
   filed_at     timestamptz not null default now(),
-  code_version text not null,                       -- 'current' or the player_secret_history id
+  code_version text not null,                       -- which credential filed it: 'code:<hash prefix>' or 'key:<key id>'
   contact      text not null check (length(contact) between 3 and 120),
   note         text check (length(note) <= 1000),
   status       text not null default 'open' check (status in ('open', 'upheld', 'rejected')),
-  resolution   text
+  resolution   text,
+  resolved_at  timestamptz                          -- set when status leaves 'open'; kept 365 days after
 );
+alter table public.link_disputes add column if not exists resolved_at timestamptz;
+create index if not exists link_disputes_player on public.link_disputes (player_id, filed_at);
 
 create table if not exists public.account_actions (
   id                uuid primary key default gen_random_uuid(),
@@ -114,8 +117,24 @@ create table if not exists public.account_deletions (
   player_deleted_at timestamptz,
   auth_deleted_at   timestamptz,
   attempts          integer not null default 0,
-  last_error        text
+  last_error        text,
+  last_attempt_at   timestamptz
 );
+alter table public.account_deletions add column if not exists last_attempt_at timestamptz;
+
+-- one row per maintenance run, so it can be seen working (kept 30 days)
+create table if not exists public.maintenance_runs (
+  id      bigserial primary key,
+  at      timestamptz not null default now(),
+  summary jsonb not null
+);
+create index if not exists maintenance_runs_at on public.maintenance_runs (at);
+create index if not exists player_notices_at on public.player_notices (at);
+create index if not exists account_events_at on public.account_events (at);
+create index if not exists account_actions_expiry on public.account_actions (expires_at);
+create index if not exists player_keys_revoked on public.player_keys (revoked_at) where revoked_at is not null;
+create index if not exists player_keys_idle on public.player_keys (last_used_at) where revoked_at is null;
+create index if not exists player_secret_history_valid_to on public.player_secret_history (valid_to);
 
 create table if not exists public.account_diag (
   id          bigserial primary key,
@@ -131,7 +150,7 @@ create index if not exists account_diag_at on public.account_diag (at);
 
 do $$ declare t text; begin
   foreach t in array array['player_accounts', 'player_keys', 'player_secret_history', 'player_notices', 'link_disputes',
-                           'account_actions', 'account_events', 'account_deletions', 'account_diag'] loop
+                           'account_actions', 'account_events', 'account_deletions', 'account_diag', 'maintenance_runs'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
   end loop;
@@ -193,6 +212,8 @@ begin
   v_uid := auth.uid();
   claims := coalesce(auth.jwt(), '{}'::jsonb);
   if v_uid is null or coalesce((claims->>'is_anonymous')::boolean, false) then raise exception 'not_signed_in'; end if;
+  -- an account being deleted can't link, restore or change anything while its deletion is finished
+  if exists (select 1 from public.account_deletions where user_id = v_uid) then raise exception 'deleted'; end if;
   begin sid := (claims->>'session_id')::uuid; exception when others then sid := null; end;
   if sid is null then raise exception 'session_ended'; end if;
   select s.created_at into v_created from auth.sessions s where s.id = sid and s.user_id = v_uid;
@@ -524,6 +545,8 @@ begin
     if a.player_id is not null and public.player_held(a.player_id) then return json_build_object('error', 'held'); end if;
     insert into public.account_deletions (user_id, player_id) values (v_uid, a.player_id) on conflict (user_id) do nothing;
     if a.player_id is not null then perform public.player_purge(a.player_id); end if;
+    delete from public.account_events where user_id = v_uid;                     -- the account's log
+    delete from public.account_actions where user_id = v_uid and id <> r.id;     -- its other requests (this one goes with the job)
     update public.account_deletions set player_deleted_at = coalesce(player_deleted_at, now()) where user_id = v_uid;
     res := jsonb_build_object('ok', true, 'kind', r.kind);
   end if;
@@ -536,13 +559,19 @@ begin
   return res::json;
 end $$;
 
--- step B of a deletion: remove the Auth user, in the same transaction. On failure the job row keeps last_error;
--- a resend of the confirm and the housekeeping in account_diag_log retry it (up to 10 attempts).
+-- step B of a deletion: remove the Auth user, in the same transaction. On failure the job row keeps last_error and
+-- account_maintenance() retries it (backing off, up to 10 attempts; then it is reported as exhausted).
+-- Never deletes an Auth user that has a player linked (account_ctx refuses linking while a job exists, so this is a guard).
 create or replace function public.account_delete_auth(p_user uuid)
 returns void language plpgsql security definer set search_path = public, auth as $$
 begin
-  update public.account_deletions set attempts = attempts + 1 where user_id = p_user and auth_deleted_at is null;
+  update public.account_deletions set attempts = attempts + 1, last_attempt_at = now()
+   where user_id = p_user and auth_deleted_at is null;
   if not found then return; end if;
+  if exists (select 1 from public.player_accounts where user_id = p_user) then
+    update public.account_deletions set last_error = 'has_player: not deleted; needs a person to look' where user_id = p_user;
+    return;
+  end if;
   begin
     delete from auth.users where id = p_user;
     update public.account_deletions set auth_deleted_at = now(), last_error = null where user_id = p_user;
@@ -595,27 +624,37 @@ end $$;
 
 create or replace function public.link_dispute(p_player_id uuid, p_secret text, p_contact text, p_note text)
 returns json language plpgsql security definer set search_path = public as $$
-declare version text; past bigint; did bigint;
+declare h text; version text; past public.player_secret_history; k uuid; did bigint;
 begin
   if p_contact is null or length(trim(p_contact)) not between 3 and 120 or length(coalesce(p_note, '')) > 1000 then raise exception 'bad_request'; end if;
-  if public.player_key_ok(p_player_id, p_secret) then version := 'current';
-  else past := public.player_past_code(p_player_id, p_secret); version := past::text; end if;
-  if past is not null and (select valid_to from public.player_secret_history where id = past) < now() - interval '180 days' then
-    version := null;                                    -- a code replaced more than 180 days ago can no longer dispute
+  if p_secret is null or length(p_secret) < 24 then return json_build_object('error', 'recovery_invalid'); end if;
+  -- one report at a time per player, so the limits below hold under simultaneous submissions
+  perform pg_advisory_xact_lock(hashtextextended('link_dispute:' || p_player_id::text, 0));
+  h := public.sha256_hex(p_secret);
+  -- which credential is filing: each recovery code (current or past) and each device key has its own limit
+  if exists (select 1 from public.players where player_id = p_player_id and secret_hash = h) then
+    version := 'code:' || left(h, 16);
+  else
+    select key_id into k from public.player_keys where player_id = p_player_id and key_hash = h and revoked_at is null
+       and last_used_at > now() - interval '180 days';
+    if k is not null then version := 'key:' || k::text;
+    else
+      select * into past from public.player_secret_history where player_id = p_player_id and secret_hash = h order by id desc limit 1;
+      if found and past.valid_to >= now() - interval '180 days' then version := 'code:' || left(h, 16); end if;
+    end if;                                       -- a code replaced more than 180 days ago can no longer report
   end if;
   if version is null then return json_build_object('error', 'recovery_invalid'); end if;
-  -- limited per code, so the holder of one code can't use up another's reports; plus a cap per player against spam
   if (select count(*) from public.link_disputes where player_id = p_player_id and code_version = version and filed_at > now() - interval '1 day') >= 3
      or (select count(*) from public.link_disputes where player_id = p_player_id and filed_at > now() - interval '1 day') >= 10 then
     return json_build_object('error', 'rate_limited');
   end if;
   insert into public.link_disputes (player_id, code_version, contact, note) values (p_player_id, version, trim(p_contact), p_note) returning id into did;
   insert into public.player_notices (player_id, kind) values (p_player_id, 'dispute_filed');
-  perform public.account_event(p_player_id, null, null, 'dispute_filed', jsonb_build_object('code_version', version));
+  perform public.account_event(p_player_id, null, null, 'dispute_filed', jsonb_build_object('dispute_id', did));
   insert into public.feedback (message, name, client_id, player_id, where_from, app_version, context)
   values (left('Link dispute #' || did || ': ' || coalesce(nullif(p_note, ''), '(no note)'), 1000), left(trim(p_contact), 40),
           'dispute-' || did, null, 'dispute', null,           -- not tied to the player row, so deleting the player keeps it
-          jsonb_build_object('dispute_id', did, 'code_version', version, 'player_id', p_player_id));
+          jsonb_build_object('dispute_id', did, 'player_id', p_player_id));
   return json_build_object('ok', true);
 end $$;
 
@@ -632,13 +671,6 @@ begin
   if (select count(*) from public.account_diag where at > now() - interval '1 minute') >= 300 then return; end if;   -- flood cap
   insert into public.account_diag (op, outcome, category, app_version, platform, ms)
   values (p_op, p_outcome, p_category, p_app_version, p_platform, least(greatest(coalesce(p_ms, 0), 0), 600000));
-  -- housekeeping, a little at a time: what the privacy policy says is kept for 30 or 90 days
-  delete from public.account_diag where id in (select id from public.account_diag where at < now() - interval '30 days' limit 100);
-  delete from public.player_notices where id in (select id from public.player_notices where at < now() - interval '90 days' limit 100);
-  delete from public.account_deletions where user_id in (select user_id from public.account_deletions
-    where auth_deleted_at is not null and auth_deleted_at < now() - interval '30 days' limit 100);
-  perform public.account_delete_auth(user_id) from public.account_deletions
-    where auth_deleted_at is null and attempts < 10 and requested_at < now() - interval '10 minutes' limit 3;
 end $$;
 
 -- ---------------------------------------------------------------- admin (SQL editor only; no grants)
@@ -706,13 +738,110 @@ drop trigger if exists player_accounts_unlinked on public.player_accounts;
 create trigger player_accounts_unlinked after delete on public.player_accounts
   for each row execute function public.player_accounts_unlinked();
 
+-- ---------------------------------------------------------------- maintenance
+-- Runs on a schedule (pg_cron, below), independent of anyone playing. Each part is bounded per run; a backlog is
+-- worked off over several runs. Every run leaves a row in maintenance_runs. Kept by the rollback.
+create or replace function public.account_maintenance(p_batch integer default 1000)
+returns jsonb language plpgsql security definer set search_path = public, auth as $$
+declare n integer; out jsonb := '{}'; uid uuid;
+begin
+  -- retention (see the privacy policy and the README table)
+  delete from public.account_diag where id in (select id from public.account_diag where at < now() - interval '30 days' limit p_batch);
+  get diagnostics n = row_count; out := out || jsonb_build_object('diag', n);
+  delete from public.player_notices where id in (select id from public.player_notices where at < now() - interval '90 days' limit p_batch);
+  get diagnostics n = row_count; out := out || jsonb_build_object('notices', n);
+  delete from public.account_actions where id in (select id from public.account_actions
+    where ((confirmed_at is null and expires_at < now() - interval '1 day') or confirmed_at < now() - interval '30 days')
+      and not exists (select 1 from public.account_deletions d where d.user_id = account_actions.user_id and d.auth_deleted_at is null)
+    limit p_batch);
+  get diagnostics n = row_count; out := out || jsonb_build_object('actions', n);
+  delete from public.account_events where id in (select id from public.account_events where at < now() - interval '365 days' limit p_batch);
+  get diagnostics n = row_count; out := out || jsonb_build_object('events', n);
+  delete from public.player_keys where key_id in (select key_id from public.player_keys
+    where revoked_at < now() - interval '90 days' or (revoked_at is null and last_used_at < now() - interval '270 days') limit p_batch);
+  get diagnostics n = row_count; out := out || jsonb_build_object('keys', n);              -- signed-out or expired 90+ days ago
+  delete from public.player_secret_history where id in (select id from public.player_secret_history
+    where valid_to < now() - interval '180 days' limit p_batch);                              -- too old to report with
+  get diagnostics n = row_count; out := out || jsonb_build_object('old_codes', n);
+  delete from public.feedback where where_from = 'dispute' and (context->>'dispute_id')::bigint in (select id from public.link_disputes
+    where status <> 'open' and coalesce(resolved_at, filed_at) < now() - interval '365 days' limit p_batch);
+  delete from public.link_disputes where id in (select id from public.link_disputes
+    where status <> 'open' and coalesce(resolved_at, filed_at) < now() - interval '365 days' limit p_batch);
+  get diagnostics n = row_count; out := out || jsonb_build_object('disputes', n);
+  delete from public.account_actions a using public.account_deletions d                  -- a finished deletion's last records
+   where a.user_id = d.user_id and d.auth_deleted_at < now() - interval '30 days';
+  delete from public.account_deletions where user_id in (select user_id from public.account_deletions
+    where auth_deleted_at < now() - interval '30 days' limit p_batch);
+  get diagnostics n = row_count; out := out || jsonb_build_object('deletion_jobs', n);
+  delete from public.maintenance_runs where at < now() - interval '30 days';
+  -- unfinished deletions: retry with back-off (10 min, then doubling, capped at a day), at most 10 attempts
+  n := 0;
+  for uid in select user_id from public.account_deletions
+              where auth_deleted_at is null and attempts < 10
+                and coalesce(last_attempt_at, requested_at) < now() - least(interval '1 day', interval '10 minutes' * power(2, greatest(attempts - 1, 0)))
+              order by requested_at limit 20 loop
+    perform public.account_delete_auth(uid); n := n + 1;
+  end loop;
+  out := out || jsonb_build_object('deletion_retries', n,
+    'deletions_unfinished', (select count(*) from public.account_deletions where auth_deleted_at is null),
+    'deletions_exhausted', (select count(*) from public.account_deletions where auth_deleted_at is null and attempts >= 10),
+    'disputes_open', (select count(*) from public.link_disputes where status = 'open'));
+  insert into public.maintenance_runs (summary) values (out);
+  return out;
+end $$;
+
+-- for support: is maintenance running, and is anything stuck?
+create or replace function public.admin_maintenance_status()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'last_run', (select max(at) from public.maintenance_runs),
+    'last_summary', (select summary from public.maintenance_runs order by id desc limit 1),
+    'deletions_exhausted', (select coalesce(jsonb_agg(jsonb_build_object('user_id', user_id, 'requested_at', requested_at,
+        'attempts', attempts, 'last_error', last_error)), '[]') from public.account_deletions where auth_deleted_at is null and attempts >= 10),
+    'disputes_open', (select count(*) from public.link_disputes where status = 'open'));
+$$;
+
+-- a dispute leaves 'open': record when, so its retention runs from there
+create or replace function public.link_disputes_resolved() returns trigger language plpgsql as $$
+begin
+  if new.status <> 'open' and old.status = 'open' then new.resolved_at := coalesce(new.resolved_at, now()); end if;
+  return new;
+end $$;
+drop trigger if exists link_disputes_resolved on public.link_disputes;
+create trigger link_disputes_resolved before update on public.link_disputes for each row execute function public.link_disputes_resolved();
+
+-- support: a linked player who lost every credential (for example after a rollback removed the Account section).
+-- After confirming the person controls the account's email (see README), this sets a new recovery code and returns it once.
+create or replace function public.admin_issue_code(p_player_id uuid, p_reason text)
+returns text language plpgsql security definer set search_path = public, extensions as $$
+declare sec text := encode(gen_random_bytes(24), 'hex'); old text;
+begin
+  select secret_hash into old from public.players where player_id = p_player_id for update;
+  if not found then raise exception 'no_player'; end if;
+  if old is not null then
+    insert into public.player_secret_history (player_id, secret_hash, valid_to, reason) values (p_player_id, old, now(), left('admin: ' || coalesce(p_reason, ''), 60));
+  end if;
+  update public.players set secret_hash = public.sha256_hex(sec), secret_replaced_at = now() where player_id = p_player_id;
+  perform public.account_event(p_player_id, null, null, 'admin_issue_code', jsonb_build_object('reason', p_reason));
+  return p_player_id::text || '.' || sec;
+end $$;
+
+-- schedule it: Supabase's pg_cron (enabled here if it isn't yet), every hour at :17
+do $$ begin
+  if to_regproc('cron.schedule') is null then
+    create extension if not exists pg_cron with schema pg_catalog;
+  end if;
+end $$;
+select cron.schedule('spellbound-account-maintenance', '17 * * * *', 'select public.account_maintenance()');
+
 -- ---------------------------------------------------------------- grants
 do $$ declare f text; begin
   foreach f in array array[
     'sha256_hex(text)', 'player_key_ok(uuid, text)', 'player_past_code(uuid, text)', 'mask_email(text)',
     'account_event(uuid, uuid, uuid, text, jsonb)', 'account_ctx(text)', 'account_issue_key(uuid, uuid, uuid, uuid, text, text)',
     'account_player_json(uuid)', 'player_purge(uuid)', 'account_delete_auth(uuid)', 'player_held(uuid)',
-    'admin_revoke_keys(uuid, text)', 'player_accounts_unlinked()',
+    'admin_revoke_keys(uuid, text)', 'player_accounts_unlinked()', 'account_maintenance(integer)', 'admin_maintenance_status()',
+    'link_disputes_resolved()', 'admin_issue_code(uuid, text)',
     'admin_unlink(uuid, text)', 'admin_restore_code(uuid, bigint)', 'admin_hold(uuid, timestamptz, text)', 'admin_release_hold(uuid)',
     'account_status(uuid)', 'account_link(text, uuid, text, uuid, text, text, text)', 'account_restore(uuid, text, text)',
     'account_revoke_key(uuid)', 'account_begin(text)', 'account_confirm(uuid, text, text, uuid)', 'account_action_done(uuid, text)',

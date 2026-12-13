@@ -79,7 +79,9 @@ Each browser also replays its games' moves and refuses to submit any that are il
 
 Newest first. Each one is run once in Supabase → SQL Editor, after the ones before it.
 
-- `supabase-update-v1.5.0.sql`: Optional accounts: `player_accounts` (one account ↔ one player), `player_keys` (revocable device keys), `player_key_ok()` used by the 5 functions that check a secret, fresh-sign-in checks (`account_ctx`, action-bound re-verification), notices, disputes, the account log, deletion jobs and anonymous diagnostics. `supabase-rollback-v1.5.0.sql` removes the account functions and keeps device keys working
+- `supabase-backup-before-v1.5.0.sql`: run first. Copies every table and function definition into a private `backup_v141` schema (the Free plan has no scheduled backups)
+- `supabase-verify-v1.5.0.sql`: run right after the update. Checks grants and RLS as the real `anon` and `authenticated` roles, the patched secret checks and the maintenance schedule; every row should say PASS
+- `supabase-update-v1.5.0.sql`: Optional accounts: `player_accounts` (one account ↔ one player), `player_keys` (revocable device keys), `player_key_ok()` used by the 5 functions that check a secret, fresh-sign-in checks (`account_ctx`, action-bound re-verification), notices, disputes, the account log, deletion jobs, anonymous diagnostics, and `account_maintenance()` scheduled hourly with pg_cron (retention and deletion retries). `supabase-rollback-v1.5.0.sql` is a compatibility rollback: it removes what browsers can call for accounts and keeps data, device keys and scheduled maintenance
 - `supabase-update-v1.4.1.sql`: Safer rewards and the shop: `reward_txns` ledger (each save and purchase ID counted once), `rewards_buy`, `reward_items` (prices), `reward_config` (`daily_cap`), the player's stored time zone. `supabase-rollback-v1.4.1.sql` undoes the functions
 - `supabase-update-v1.4.0.sql`: Quests, badges (and later unlocks) saved online: `rewards_merge_extra()` merges each device's progress so nothing earned is lost
 - `supabase-update-v1.3.2.sql`: Unique player names: renames existing duplicates (Filippo2), refuses taken names, `handle_available()` for the name box
@@ -99,11 +101,44 @@ Everything below runs in Supabase → SQL Editor. Nothing here is reachable from
 
 1. Read the dispute, then the player's `account_events`, `player_secret_history` and `player_keys`.
 2. To stop credential changes while you look into it: `select admin_hold('<player_id>', now() + interval '7 days', 'reason');`. Play continues.
-3. Work out who held the code first: which code each side has (`code_version`), when each code was valid, which devices played the rated games before the link, and each device's first and last use.
+3. Work out who held the code first: which code each side has (`code_version` is `code:` plus the first 16 characters of the code's SHA-256, or `key:` plus a device key id; compare with `player_secret_history.secret_hash` and `players.secret_hash`), when each code was valid, which devices played the rated games before the link, and each device's first and last use.
 4. Email both contacts. Ask the reporter for things only the owner would know (recent opponents, rating, device).
 5. If the link was wrong: `select admin_unlink('<player_id>', 'reason');` then `select admin_restore_code('<player_id>', <history id the reporter holds>);`. The reporter's device plays again at once and can save the player to its own account.
 6. If the link was right: `select admin_release_hold('<player_id>');`, set `status = 'rejected'` and reply.
-7. Record the outcome in `link_disputes.resolution` (and `status = 'upheld'` or `'rejected'`).
+7. Record the outcome in `link_disputes.resolution` (and `status = 'upheld'` or `'rejected'`; `resolved_at` is set for you, and the 365-day retention starts then).
+
+Reports are limited per credential: 3 a day for each recovery code (current, or replaced within 180 days) and each device key, and 10 a day per player in all. A report never restricts the account; only `admin_hold` does.
+
+**Is maintenance running?** `select public.admin_maintenance_status();` shows the last run, what it deleted, open disputes, and any account deletion whose sign-in removal failed 10 times (`deletions_exhausted`, with the last error). Runs are listed in `maintenance_runs`, and pg_cron's own history is in Supabase → Integrations → Cron. To run it by hand: `select public.account_maintenance();`.
+
+**A deletion that is stuck** (`deletions_exhausted` is not empty): the player is already deleted and the account can't be used. Fix the cause shown in `last_error`, delete the user in Supabase → Authentication → Users, then `update account_deletions set auth_deleted_at = now() where user_id = '<id>';`. The privacy policy promises this within 30 days of the request. `has_player` means the account has a player linked again, which shouldn't happen. Don't delete it: find out how.
+
+**What is kept, and for how long**
+
+| Data | Deleted when | By |
+|---|---|---|
+| Player, rating, games, puzzles, rewards, purchases, friend-game links | "Delete my data" / "Delete account" (immediately) | `player_purge` |
+| Email address and sign-in sessions (Supabase Auth) | "Delete account", same step; retried if it fails | `account_delete_auth`, `account_maintenance` |
+| Link between account and player | With the player or the account (cascade) | foreign keys |
+| Device keys | With the player. A signed-out key is deleted 90 days after sign-out. A key unused for 180 days stops working and is deleted at 270 days. | cascade, `account_maintenance` |
+| Hashes of replaced backup codes | With the player, or 180 days after replacement | cascade, `account_maintenance` |
+| Notices | With the player, or after 90 days | cascade, `account_maintenance` |
+| Account log (`account_events`) | With the player and with the account, or after 365 days | `player_purge`, `account_confirm`, `account_maintenance` |
+| Requests for protected steps (`account_actions`) | With the account, except the confirmed deletion request. Unused requests a day after they expire; others 30 days after confirmation. | `account_confirm`, `account_maintenance` |
+| Disputes and their feedback copy | Not with the player. Kept while open, then 365 days after resolution. | `account_maintenance` |
+| Deletion jobs | 30 days after the sign-in is removed (an unfinished one stays and is reported) | `account_maintenance` |
+| Diagnostics (`account_diag`, anonymous) | After 30 days | `account_maintenance` |
+| Maintenance run log | After 30 days | `account_maintenance` |
+| Deleted player marker (`deleted_players`, random ID only) | Kept | (as in v1.4) |
+| Other feedback | As in v1.4 (deleted with "Delete my data" by client ID) | `delete_player` |
+
+**After a rollback** (`supabase-rollback-v1.5.0.sql`): signed-in devices keep playing on their device keys, and recovery codes work everywhere. A player saved to an account who has lost every credential can't sign in, because the Account section is gone. To help them:
+
+1. Ask for the account's email address and the player's leaderboard name. Check them together: `select u.email, p.handle, p.player_id from auth.users u join player_accounts a on a.user_id = u.id join players p on p.player_id = a.player_id where u.email = '<email>';`.
+2. Reply only to that email address, asking them to confirm the request (this proves they control it).
+3. `select public.admin_issue_code('<player_id>', 'verified by email <date>');` returns a new recovery code once. Send it only to that address. Their old code stops working; signed-in devices keep working.
+4. To sign out a lost device as well: `select public.admin_revoke_keys('<player_id>', 'lost device');`.
+
 
 ## Tableau Public
 
