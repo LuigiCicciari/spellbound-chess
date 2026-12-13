@@ -251,6 +251,55 @@ export function create(container) {
   scene.background = new THREE.Color(0x15161b);
   scene.fog = new THREE.Fog(0x15161b, 17, 30);
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 60);
+  const POLISH = !!window.SBPolish;   // v1.6 polish (sky, camera you can turn), shown with ?polish=1 while it is tried
+  if (POLISH) {
+    /* A painted night sky around the hall: stars, the moon behind the Obsidian army (where the cool rim light comes
+       from), and layers of distant mountains with a castle. Drawn once on a canvas; no image files. */
+    const c = document.createElement('canvas'); c.width = LITE ? 2048 : 4096; c.height = LITE ? 512 : 1024;
+    const g = c.getContext('2d'), W = c.width, H = c.height;
+    let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const sky = g.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#05070f'); sky.addColorStop(0.38, '#101a33'); sky.addColorStop(0.6, '#2b3d66'); sky.addColorStop(0.7, '#283152'); sky.addColorStop(0.8, '#1a1d2a'); sky.addColorStop(1, '#15161b');
+    g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    const moonU = 0.45, mx = moonU * W, my = H * 0.47, mr = H * 0.05;
+    const glow = g.createRadialGradient(mx, my, mr, mx, my, mr * 9);
+    glow.addColorStop(0, 'rgba(190,215,245,0.5)'); glow.addColorStop(1, 'rgba(190,215,245,0)');
+    g.fillStyle = glow; g.fillRect(mx - mr * 9, my - mr * 9, mr * 18, mr * 18);
+    for (let i = 0; i < (LITE ? 700 : 1600); i++) {                       // stars, thicker toward the top
+      const y = Math.pow(rnd(), 1.6) * H * 0.62, x = rnd() * W, r = rnd() < 0.06 ? 1.6 : 0.8;
+      g.fillStyle = `rgba(220,230,255,${0.25 + rnd() * 0.6})`; g.beginPath(); g.arc(x, y, r * (W / 4096) * 2, 0, Math.PI * 2); g.fill();
+    }
+    g.fillStyle = '#e8eef8'; g.beginPath(); g.arc(mx, my, mr, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(150,165,190,0.35)';                                   // a few craters
+    for (const [dx, dy, rr] of [[-0.3, -0.2, 0.22], [0.25, 0.15, 0.16], [0.05, 0.4, 0.12], [-0.35, 0.3, 0.1]]) { g.beginPath(); g.arc(mx + dx * mr, my + dy * mr, rr * mr, 0, Math.PI * 2); g.fill(); }
+    const ridge = (base, amp, color, rough, rimColor) => {                    // a mountain range across the whole sky band
+      g.fillStyle = color; g.beginPath(); g.moveTo(0, H);
+      let y = base; const pts = [];
+      for (let x = 0; x <= W; x += W / 160) { y += (rnd() - 0.5) * amp * rough; y = Math.max(base - amp, Math.min(base + amp * 0.3, y)); pts.push([x, y]); }
+      pts[pts.length - 1][1] = pts[0][1];                                     // wraps round without a seam
+      for (const [x, yy] of pts) g.lineTo(x, yy);
+      g.lineTo(W, H); g.closePath(); g.fill();
+      if (rimColor) { g.strokeStyle = rimColor; g.lineWidth = Math.max(1.5, H / 400); g.beginPath(); pts.forEach(([x, yy], i) => (i ? g.lineTo(x, yy) : g.moveTo(x, yy))); g.stroke(); }
+    };
+    ridge(H * 0.66, H * 0.10, '#26304c', 0.9, 'rgba(170,195,235,0.35)');
+    ridge(H * 0.71, H * 0.07, '#1a2136', 1.1, 'rgba(150,175,215,0.22)');
+    // a castle on a far ridge, behind the moonstone side's left shoulder, with a few lit windows
+    const cx = 0.56 * W, cy = H * 0.71, u = H / 512;
+    g.fillStyle = '#10131d';
+    for (const [x, w, h] of [[-46, 18, 70], [-24, 40, 44], [20, 16, 86], [40, 30, 40], [-60, 12, 34]]) g.fillRect(cx + x * u, cy - h * u, w * u, h * u + 40 * u);
+    for (const [x, w, h] of [[-46, 18, 70], [20, 16, 86]]) { g.beginPath(); g.moveTo(cx + (x - 3) * u, cy - h * u); g.lineTo(cx + (x + w / 2) * u, cy - (h + 22) * u); g.lineTo(cx + (x + w + 3) * u, cy - h * u); g.fill(); }
+    g.fillStyle = 'rgba(255,170,80,0.85)';
+    for (const [x, y] of [[-40, 52], [26, 64], [26, 50], [-10, 30], [48, 26]]) g.fillRect(cx + x * u, cy - y * u, 3 * u, 5 * u);
+    ridge(H * 0.77, H * 0.04, '#131623', 1.2);
+    const haze = g.createLinearGradient(0, H * 0.64, 0, H * 0.84);                // mist in the valleys
+    haze.addColorStop(0, 'rgba(60,75,105,0)'); haze.addColorStop(0.6, 'rgba(60,75,105,0.18)'); haze.addColorStop(1, 'rgba(21,22,27,1)');
+    g.fillStyle = haze; g.fillRect(0, H * 0.64, W, H * 0.36);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const skyMesh = new THREE.Mesh(new THREE.CylinderGeometry(27, 27, 34, 64, 1, true),
+      new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }));
+    skyMesh.position.y = 7; skyMesh.renderOrder = -1; scene.add(skyMesh);
+    scene.background = new THREE.Color(0x05070f);
+  }
 
   // light: cool moonlight + warm torches
   scene.add(new THREE.HemisphereLight(0xc8d2e6, 0x3a332c, 1.35));
@@ -311,7 +360,7 @@ export function create(container) {
     for (let y = 0; y < 256; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); const off = (y / 64) % 2 ? 0 : 64; for (let x = off; x < 256; x += 128) { g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 64); g.stroke(); } }
     for (let i = 0; i < 1500; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},0.05)`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(7, 7); return t; })();
-  mesh(new THREE.BoxGeometry(40, 0.1, 40), new THREE.MeshStandardMaterial({ color: 0x8a847a, roughness: 0.95, map: floorTex }), 0, -0.42, 0, boardG);
+  mesh(POLISH ? new THREE.CylinderGeometry(27, 27, 0.1, 64) : new THREE.BoxGeometry(40, 0.1, 40), new THREE.MeshStandardMaterial({ color: 0x8a847a, roughness: 0.95, map: floorTex }), 0, -0.42, 0, boardG); // polish: round, out to the sky
   const lightTile = new THREE.MeshStandardMaterial({ color: 0xB9B3A5, roughness: 0.9, map: stoneTexture('#c7c1b3', 'rgba(90,80,70,0.25)', 21) });
   const darkTile = new THREE.MeshStandardMaterial({ color: 0x5E5A55, roughness: 0.85, map: stoneTexture('#8a857e', 'rgba(20,20,20,0.35)', 34) });
   /* v1.4.1: stone styles and boards from the rune shop. Looks only: the same shapes, sizes, rune colours and hit areas;
@@ -445,13 +494,25 @@ export function create(container) {
     return base + (obj.position.x < 0 ? 1 : -1) * 1.15 * (u.side === 'w' ? -1 : 1);
   };
 
+  // the player's own turn of the camera (polish): yaw and tilt around the board's centre, and zoom; 0/0/1 = the preset
+  const orbit = { yaw: 0, tilt: 0, zoom: 1 };
+  const orbitDefault = () => Math.abs(orbit.yaw) < 0.01 && Math.abs(orbit.tilt) < 0.01 && Math.abs(orbit.zoom - 1) < 0.01;
+  const SPH = new THREE.Spherical();
   function camTarget() {
     const s = orient === 'w' ? 1 : -1;
     const fit = Math.max(1, 1.25 / (camera.aspect || 1)); // pull back on tall/narrow screens so the whole board fits
-    if (view === 'overhead') return { pos: new THREE.Vector3(0, 11.4 * fit, 2.1 * s * fit), look: new THREE.Vector3(0, 0, 0.2 * s) };
-    return { pos: new THREE.Vector3(0, 7.5 * fit, 7.7 * s * fit), look: new THREE.Vector3(0, -0.6, 0.55 * s) };
+    const t = view === 'overhead'
+      ? { pos: new THREE.Vector3(0, 11.4 * fit, 2.1 * s * fit), look: new THREE.Vector3(0, 0, 0.2 * s) }
+      : { pos: new THREE.Vector3(0, 7.5 * fit, 7.7 * s * fit), look: new THREE.Vector3(0, -0.6, 0.55 * s) };
+    if (POLISH && !orbitDefault()) {
+      SPH.setFromVector3(t.pos.clone().sub(t.look));
+      SPH.theta += orbit.yaw; SPH.phi = Math.min(1.32, Math.max(0.12, SPH.phi + orbit.tilt)); SPH.radius *= orbit.zoom;
+      t.pos = t.look.clone().add(new THREE.Vector3().setFromSpherical(SPH));
+    }
+    return t;
   }
   const camState = { pos: camTarget().pos.clone(), look: camTarget().look.clone() };
+  let camGliding = false;
   let shakeAmp = 0;
 
   function resize() {
@@ -518,7 +579,7 @@ export function create(container) {
     requestAnimationFrame(frame);
     // when nothing is moving, draw every other frame (30 fps): cooler laptops, longer phone batteries
     let moving = false; for (const t of tasks) if (!t.idle) { moving = true; break; } // idle habits are slow enough for 30 fps
-    const busy = moving || shards.length > 0 || drag || camOverride || shakeAmp > 0.002;
+    const busy = moving || shards.length > 0 || drag || camOverride || shakeAmp > 0.002 || camGliding;
     if (!busy && (++frameNo & 1)) return;
     const dt = Math.min(0.05, clock.getDelta()), now = performance.now(), tsec = now / 1000;
     if (now < hitStopUntil) { for (const t of tasks) t.t0 += dt * 1000; } // hit-stop: everything freezes for a split second on impact
@@ -575,6 +636,13 @@ export function create(container) {
     }
     for (let i = dusts.length - 1; i >= 0; i--) {
       const d = dusts[i]; d.life += dt;
+      if (d.spark) {                                              // polish: bright sparks with gravity that shrink out
+        d.v.y -= 7 * dt; d.sp.position.addScaledVector(d.v, dt);
+        if (d.sp.position.y < 0.02) { d.sp.position.y = 0.02; d.v.y *= -0.4; d.v.x *= 0.6; d.v.z *= 0.6; }
+        const f = 1 - d.life / d.max; d.sp.scale.setScalar(d.s0 * f); d.sp.material.opacity = f;
+        if (d.life > d.max) { fxG.remove(d.sp); d.sp.material.dispose(); dusts.splice(i, 1); }
+        continue;
+      }
       d.sp.position.addScaledVector(d.v, dt); d.v.multiplyScalar(0.96);
       d.sp.scale.setScalar(d.smoke ? 0.5 + d.life * 0.8 : 0.25 + d.life * 0.9);
       d.sp.material.opacity = Math.max(0, (d.smoke ? 0.35 : 0.7) * (1 - d.life / d.max));
@@ -597,6 +665,7 @@ export function create(container) {
     const k = camOverride ? 0.03 : 0.002;
     camState.pos.lerp(ct.pos, 1 - Math.pow(k, dt));
     camState.look.lerp(ct.look, 1 - Math.pow(k, dt));
+    camGliding = camState.pos.distanceToSquared(ct.pos) > 0.0004;
     camera.position.copy(camState.pos);
     if (shakeAmp > 0.001) { camera.position.x += (Math.random() - 0.5) * shakeAmp; camera.position.y += (Math.random() - 0.5) * shakeAmp; shakeAmp *= Math.pow(0.004, dt); }
     camera.lookAt(camState.look);
@@ -909,6 +978,7 @@ export function create(container) {
     const vb = victim.userData.body, p0 = victim.position.clone(), vx0 = vb.rotation.x, vy0 = vb.position.y;
     const side = new THREE.Vector3(dir.z, 0, -dir.x);
     impactFlash(victim.position.clone().setY((victim.userData.height || 1) * 0.6), victim.userData.side, wgt);
+    impactFX(att.userData.type, victim, dir, wgt);
     // recoil: snapped back by the blow, a stagger to one side, then it starts to crack
     tween(240, (t) => {
       const k = ease.out(t);
@@ -925,6 +995,39 @@ export function create(container) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: FLASH_TEX, color: side === 'w' ? 0xFFE3A8 : 0xFFB070, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 1 }));
     sp.position.copy(pos); sp.scale.setScalar(0.2); fxG.add(sp);
     tween(260, (t) => { sp.scale.setScalar(0.2 + big * ease.out(t)); sp.material.opacity = 1 - t; }, ease.linear).then(() => { fxG.remove(sp); sp.material.dispose(); });
+  }
+
+  /* ---------- polish: each attacker's own impact (short; runs alongside, never delays the move) ---------- */
+  const fxAdd = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  function sparks(pos, color, n, power) {
+    for (let i = 0; i < n; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: FLASH_TEX, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      sp.position.copy(pos); const s0 = 0.14 + Math.random() * 0.12; sp.scale.setScalar(s0); fxG.add(sp);
+      const a = Math.random() * Math.PI * 2, up = 1.2 + Math.random() * 2.2;
+      dusts.push({ sp, spark: true, s0, v: new THREE.Vector3(Math.cos(a) * (1 + Math.random() * 2) * power, up * power, Math.sin(a) * (1 + Math.random() * 2) * power), life: 0, max: 0.45 + Math.random() * 0.35 });
+    }
+  }
+  function floorRing(pos, color, maxR, ms, width) {          // a ring spreading over the floor: shockwave, cracked ground, rune burst
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.8, 0.8 + (width || 0.12), 48), fxAdd(color, 0.7));
+    m.rotation.x = -Math.PI / 2; m.position.set(pos.x, 0.03, pos.z); m.scale.setScalar(0.2); fxG.add(m);
+    tween(ms, (t) => { m.scale.setScalar(0.2 + maxR * ease.out(t)); m.material.opacity = 0.7 * (1 - t); }, ease.linear).then(() => { fxG.remove(m); m.geometry.dispose(); m.material.dispose(); });
+  }
+  function slashArc(pos, dir, color, size, tilt) {           // a bright crescent along the blade's path
+    const m = new THREE.Mesh(new THREE.RingGeometry(size * 0.78, size, 40, 1, -1.1, 2.2), fxAdd(color, 1));
+    m.position.copy(pos); m.lookAt(pos.clone().add(dir)); m.rotateZ(tilt || 0); m.scale.setScalar(0.6); fxG.add(m);
+    tween(300, (t) => { m.scale.setScalar(0.6 + 0.6 * ease.out(t)); m.material.opacity = 1 - t; }, ease.linear).then(() => { fxG.remove(m); m.geometry.dispose(); m.material.dispose(); });
+  }
+  function impactFX(attType, victim, dir, wgt) {
+    if (!POLISH || reducedMotion()) return;
+    const at = victim.position.clone(), chest = at.clone().setY((victim.userData.height || 1) * 0.6);
+    switch (attType) {
+      case 'P': sparks(chest, 0xffd28a, 14, 0.9); break;                                          // club on shield: sparks
+      case 'N': floorRing(at, 0xd8c8a8, 1.1, 420, 0.06); floorRing(at, 0xd8c8a8, 0.7, 320, 0.05); puff(at, 8, 0.6); break; // hooves crack the ground
+      case 'B': floorRing(at, 0x8ec5e8, 1.4, 520, 0.1); sparks(chest, 0x9fd8ff, 10, 0.7); break;  // staff: a burst of blue runes
+      case 'R': floorRing(at, 0xffc98a, 2.0, 480, 0.18); puff(at, 10, 1.0); shake(0.12 * wgt); break; // tower slam: shockwave
+      case 'Q': slashArc(chest, dir, 0xfff0d0, 0.75, 0.5); sparks(chest, 0xfff0d0, 10, 1.1); break; // blade: a bright slash
+      case 'K': slashArc(chest, dir, 0xffd36b, 0.95, -0.2); sparks(chest, 0xffd36b, 16, 1.0); floorRing(at, 0xffd36b, 1.2, 420, 0.08); break; // great sword: a golden sweep
+    }
   }
 
   /* ---------- habits and reactions (they move only the "bob" group, so they never fight a move or an attack) ---------- */
@@ -1000,6 +1103,17 @@ export function create(container) {
     return true;
   }
   function shotOff() { camOverride = null; }
+  // polish, Normal camera: a short push toward a fight (a third of the way in, a little lower), then back
+  function leanIn(a, b) {
+    if (reducedMotion() || speed < 1) return false;
+    const look = a.clone().add(b).multiplyScalar(0.5).setY(0.45);
+    const toCam = camState.pos.clone().sub(look).setY(0).normalize();
+    const d = b.clone().sub(a).setY(0); let side = d.lengthSq() > 1e-6 ? new THREE.Vector3(d.z, 0, -d.x).normalize() : toCam.clone();
+    if (side.dot(toCam) < 0) side.negate();                                          // the side of the fight that faces you
+    const off = side.multiplyScalar(0.8).add(toCam.multiplyScalar(0.6)).normalize().multiplyScalar(4.0); // both fighters in profile
+    camOverride = { pos: look.clone().add(off).setY(2.9), look };
+    return true;
+  }
   function setCinematic(b) { cinematic = !!b; if (!cinematic) camOverride = null; }
 
   /* ---------- the full move ---------- */
@@ -1034,7 +1148,7 @@ export function create(container) {
     } else if (victim && !reducedMotion()) {
       victim.userData.busy = true;
       const big = victim.userData.type === 'Q' || victim.userData.type === 'R';
-      const shot = big && shotOn(sqPos(capSq));
+      const shot = POLISH ? (shotOn(sqPos(capSq)) || leanIn(obj.position, sqPos(capSq))) : big && shotOn(sqPos(capSq));
       await faceTo(victim, obj.position, 260);                     // the victim turns to face its attacker
       if (stale()) { if (shot) shotOff(); return; }
       const vp = sqPos(capSq), from = obj.position.clone();
@@ -1107,8 +1221,9 @@ export function create(container) {
     const u = k.userData, w = u.weapon;
     u.busy = true; audio('rumble'); flare(1.6);
     const shot = shotOn(k.position.clone());
-    // the victors raise their weapons
-    for (const o of pieceAt.values()) if (o.userData.side !== u.side) { const ow = o.userData.weapon, r0 = ow.rotation.clone(); tween(700, (t) => { ow.rotation.x = r0.x - Math.sin(t * Math.PI) * 1.4; o.userData.body.position.y = Math.sin(t * Math.PI) * 0.1; }); }
+    // the victors raise their weapons (polish: a cheer that ripples out from the beaten king, twice)
+    if (POLISH && !reducedMotion()) victoryFX(k, u.side);
+    else for (const o of pieceAt.values()) if (o.userData.side !== u.side) { const ow = o.userData.weapon, r0 = ow.rotation.clone(); tween(700, (t) => { ow.rotation.x = r0.x - Math.sin(t * Math.PI) * 1.4; o.userData.body.position.y = Math.sin(t * Math.PI) * 0.1; }); }
     // the king kneels and lays down his sword
     await tween(1100, (t) => {
       u.body.position.y = -0.22 * t; u.body.rotation.x = 0.42 * t;
@@ -1116,6 +1231,31 @@ export function create(container) {
     }, ease.inOut);
     shake(0.05); puff(k.position, 6, 0.5);
     if (shot) sleep(1600).then(shotOff);
+  }
+  /* polish: the winning moment. A pillar of light on the beaten king, a shockwave in the winners' rune colour, embers
+     from both fires, and the winning army cheering in a wave. About 2 s, all running alongside: the result card is
+     not held back by it. */
+  function victoryFX(king, loserSide) {
+    const winSide = loserSide === 'w' ? 'b' : 'w', col = TURN_COLORS[winSide];
+    const kp = king.position.clone(), myGen = gen;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.55, 7, 24, 1, true), fxAdd(col, 0));
+    beam.position.set(kp.x, 3.5, kp.z); fxG.add(beam);
+    tween(2600, (t) => { beam.material.opacity = 0.6 * Math.sin(Math.min(1, t * 1.15) * Math.PI); beam.scale.set(1 + t * 0.4, 1, 1 + t * 0.4); }, ease.linear)
+      .then(() => { fxG.remove(beam); beam.geometry.dispose(); beam.material.dispose(); });
+    floorRing(kp, col, 6, 900, 0.22); sleep(220).then(() => floorRing(kp, col, 4, 800, 0.12));
+    sparks(kp.clone().setY(0.9), col, 24, 1.2);
+    for (const b of bowls) for (let i = 0; i < 10; i++) spawnEmber(b, true);
+    for (const [sq, o] of pieceAt) {
+      if (o.userData.side !== winSide || o.userData.busy) continue;
+      const d = sqPos(sq).distanceTo(kp), ow = o.userData.weapon, ob = o.userData.body, r0 = ow.rotation.clone();
+      sleep(120 + d * 70).then(() => {
+        if (gen !== myGen || !o.parent) return;
+        return tween(1100, (t) => {
+          const k = Math.sin(t * Math.PI * 2) * (1 - t * 0.35);                         // two cheers, the second smaller
+          ow.rotation.x = r0.x - Math.abs(k) * 1.5; ob.position.y = Math.abs(k) * 0.16;
+        }, ease.linear).then(() => { ow.rotation.copy(r0); ob.position.y = 0; });
+      });
+    }
   }
   async function bow(squares) {
     await Promise.all(squares.map((sq) => { const o = pieceAt.get(sq); if (!o) return null; const b = o.userData.body; return tween(900, (t) => { b.rotation.x = 0.35 * Math.sin(t * Math.PI); }); }));
@@ -1159,8 +1299,64 @@ export function create(container) {
     hintG.add(shaft, tip);
   }
 
+  /* ---------- turning the camera (polish) ----------
+     Mouse: drag on empty space (off the board and pieces) or right-drag to turn; the wheel zooms when the page itself
+     doesn't scroll. Touch: two fingers turn and pinch to zoom (one finger stays for the pieces). Double-click on empty
+     space or the ⟲ button puts the camera back. Piece selection and moves are untouched. */
+  let resetBtn = null, cameraGestureNow = () => false;
+  function orbitChanged() { if (resetBtn) resetBtn.hidden = orbitDefault(); }
+  function resetOrbit() { orbit.yaw = 0; orbit.tilt = 0; orbit.zoom = 1; orbitChanged(); }
+  if (POLISH) {
+    resetBtn = document.createElement('button'); resetBtn.type = 'button'; resetBtn.className = 'cam-reset'; resetBtn.hidden = true;
+    resetBtn.textContent = '⟲'; resetBtn.title = 'Reset the view'; resetBtn.setAttribute('aria-label', 'Reset the camera view');
+    resetBtn.addEventListener('click', (e) => { e.stopPropagation(); resetOrbit(); });
+    container.style.position = container.style.position || 'relative'; container.appendChild(resetBtn);
+    const turn = (dx, dy) => {
+      orbit.yaw = Math.max(-1.15, Math.min(1.15, orbit.yaw - dx * 0.006));
+      orbit.tilt = Math.max(-0.55, Math.min(0.45, orbit.tilt - dy * 0.004));
+      orbitChanged();
+    };
+    const zoomBy = (f) => { orbit.zoom = Math.max(0.62, Math.min(1.4, orbit.zoom * f)); orbitChanged(); };
+    const empty = (ev) => squareFromEvent(ev) < 0 && groundSquareFromEvent(ev) < 0 && !piecesUnderPointer(ev).length;
+    const touches = new Map(); let mouseTurn = null, pinch = null;
+    cameraGestureNow = (ev) => touches.size >= 2 || (ev.pointerType === 'mouse' && ev.button === 2) || !!(mouseTurn && mouseTurn.id === ev.pointerId);
+    const pinchState = () => { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+    el.addEventListener('pointerdown', (ev) => {
+      if (ev.pointerType === 'touch') {
+        touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+        if (touches.size === 2) {                         // second finger: the camera takes over; cancel any piece drag
+          pinch = { ...pinchState(), zoom: orbit.zoom };
+          el.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: ev.pointerId, pointerType: 'touch' }));
+        } else if (touches.size === 1 && empty(ev)) mouseTurn = { x: ev.clientX, y: ev.clientY, id: ev.pointerId };
+        return;
+      }
+      if (ev.button === 2 || (ev.button === 0 && empty(ev))) { mouseTurn = { x: ev.clientX, y: ev.clientY, id: ev.pointerId }; try { el.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ } }
+    });
+    el.addEventListener('pointermove', (ev) => {
+      if (ev.pointerType === 'touch' && touches.has(ev.pointerId)) {
+        touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+        if (pinch && touches.size === 2) {
+          const now = pinchState(); turn(now.x - pinch.x, now.y - pinch.y);
+          orbit.zoom = Math.max(0.62, Math.min(1.4, pinch.zoom * pinch.d / now.d)); orbitChanged();
+          pinch.x = now.x; pinch.y = now.y; return;
+        }
+      }
+      if (mouseTurn && ev.pointerId === mouseTurn.id) { turn(ev.clientX - mouseTurn.x, ev.clientY - mouseTurn.y); mouseTurn.x = ev.clientX; mouseTurn.y = ev.clientY; }
+    });
+    const up = (ev) => { touches.delete(ev.pointerId); if (touches.size < 2) pinch = null; if (mouseTurn && ev.pointerId === mouseTurn.id) mouseTurn = null; };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', (ev) => { if (ev.isTrusted) up(ev); });
+    el.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    el.addEventListener('dblclick', (ev) => { if (empty(ev)) resetOrbit(); });
+    el.addEventListener('wheel', (ev) => {
+      const se = document.scrollingElement || document.documentElement;
+      if (se.scrollHeight > window.innerHeight + 2) return;      // the page scrolls here (stacked/phone layouts): leave the wheel alone
+      ev.preventDefault(); zoomBy(Math.exp(ev.deltaY * 0.0012));
+    }, { passive: false });
+  }
+
   return {
-    el, is3D: true, setTheme, setPosition, setOrientation, setView, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging,
+    el, is3D: true, setTheme, resetView: resetOrbit,
+    cameraGesture: (ev) => POLISH && (cameraGestureNow(ev)), setPosition, setOrientation, setView, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging,
     lift, relax, animateMove, topple, surrender, bow, pulseCheck, checkGuard, setThinking, showArrow,
     shake(sq) { const o = pieceAt.get(sq); if (o && !reducedMotion()) return hesitate(o); },
     flare, intro, setTurn, setAlert, thunder, groundSquareFromEvent, piecesUnderPointer, noticeThreats, setCinematic, lastHitHeight: () => lastHitY, setSpeed(f) { speed = f; }, get orientation() { return orient; }, get view() { return view; },

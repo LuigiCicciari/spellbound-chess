@@ -536,3 +536,8 @@ body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, 
 .switch-hold { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center;
   background: var(--bg, #14121a); color: var(--fg, #eee); font: 16px/1.5 system-ui, sans-serif; z-index: 9999; }
 #confirmText { overflow-wrap: anywhere; }
+
+/* v1.6 polish: camera reset button over the 3D board */
+.cam-reset { position: absolute; left: 10px; bottom: 10px; z-index: 3; width: 36px; height: 36px; border-radius: 50%;
+  border: 1px solid rgba(216,210,196,0.35); background: rgba(27,28,34,0.72); color: #ECE8DF; font-size: 18px; line-height: 1; cursor: pointer; }
+.cam-reset:hover, .cam-reset:focus-visible { background: rgba(37,38,46,0.92); border-color: #8EC5E8; }

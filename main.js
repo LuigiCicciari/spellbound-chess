@@ -53,6 +53,14 @@
   const svg = $('board');
   const webglOK = () => { try { const c = document.createElement('canvas'); return !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl'))); } catch (e) { return false; } };
   let R = null;
+  /* v1.6 polish (sky, a camera you can turn, sharper battles and wins, the next goal), shown with ?polish=1 while it is
+     tried and remembered per browser like ?accounts=1; ?polish=0 turns it off. */
+  try {
+    if (/[?&]polish=1/.test(location.search)) localStorage.setItem('spellbound.polishFlag', 'true');
+    if (/[?&]polish=0/.test(location.search)) localStorage.removeItem('spellbound.polishFlag');
+    window.SBPolish = localStorage.getItem('spellbound.polishFlag') === 'true';
+  } catch (e) { window.SBPolish = false; }
+  if (window.SBPolish) document.documentElement.classList.add('polish');
   if (window.SBRender3D && webglOK() && !/[?&]flat\b/.test(location.search)) {
     try { $('board3d').hidden = false; svg.style.display = 'none'; R = window.SBRender3D.create($('board3d')); } catch (e) { R = null; window.SB3DError = 'the 3D board could not start (' + ((e && e.message) || e) + ')'; }
   }
@@ -61,6 +69,7 @@
     : !webglOK() ? 'this window has WebGL (3D graphics) turned off' : window.SB3DError || null;
   if (!R) { $('board3d').hidden = true; svg.style.display = ''; R = window.SBRender.create(svg); }
   const boardEl = R.el || svg;
+  if (/[?&]debug3d\b/.test(location.search)) window.SBR = R;   // test hook for staging animations; nothing reads it
   $('viewBtn').hidden = !R.is3D;
   document.body.classList.toggle('is3d', !!R.is3D);
   let watching = false;
@@ -70,7 +79,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.5.1');
+    worker = new Worker('engine.worker.js?v=1.5.2');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -659,6 +668,7 @@
 
   boardEl.addEventListener('pointerdown', (ev) => {
     window.SBAudio.unlock();
+    if (R.cameraGesture && R.cameraGesture(ev)) return;   // polish: turning or zooming the camera, not a move
     if (phase !== 'player') return;
     const hitSq = R.squareFromEvent(ev);
     const ground = R.groundSquareFromEvent ? R.groundSquareFromEvent(ev) : hitSq;
@@ -1186,7 +1196,7 @@
     if (r.error) { toast(/not yours/.test(r.error) ? "This device's code doesn't match the leaderboard, so nothing was deleted. Email spellbound@cicciari.com and we'll remove it." : "Couldn't reach the server, so nothing was deleted. Try again in a moment."); return; }
     // this player's data goes; other players parked on this device (and their recovery codes), the device's sign-in
     // and what was set aside for other players stay
-    const keep = (k) => k === 'spellbound.parked' || k === 'spellbound.keptAside' || k === 'spellbound.accountsFlag' || k.startsWith('spellbound.vault.')
+    const keep = (k) => k === 'spellbound.parked' || k === 'spellbound.keptAside' || k === 'spellbound.accountsFlag' || k === 'spellbound.polishFlag' || k.startsWith('spellbound.vault.')
       || (k === 'spellbound.link' && (store.get(k, {}) || {}).player_id && store.get(k, {}).player_id !== profile.player_id);
     try { Object.keys(localStorage).filter((k) => k.startsWith('spellbound.') && !keep(k)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* storage blocked */ }
     track('data-deleted');
