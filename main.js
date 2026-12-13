@@ -83,7 +83,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.5.4');
+    worker = new Worker('engine.worker.js?v=1.5.5');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -869,8 +869,9 @@
       <div class="wc-links"><button type="button" class="link wc-puzzle">🧩 Today's puzzle</button><button type="button" class="link wc-watch">▶ Watch a battle</button></div>
       <div class="wc-small">Casual practice with undo and hints. No sign-up.</div>`;
     const bw = document.querySelector('.board-wrap');
-    if (window.matchMedia('(max-width: 700px)').matches) { c.classList.add('below'); bw.after(c); }   // phones: under the board, which stays clear
-    else bw.appendChild(c);
+    // the board stays clear: phones put the card under the board; wider screens use the side column, which waits
+    if (window.matchMedia('(max-width: 900px)').matches) { c.classList.add('below'); bw.after(c); }
+    else { c.classList.add('in-side'); $('sidePanel').prepend(c); }
     c.querySelector('.wc-play').onclick = () => { track('welcome-play'); endWelcome(); };
     c.querySelector('.wc-puzzle').onclick = () => { track('welcome-puzzle'); endWelcome(); $('puzzleBtn').click(); };
     c.querySelector('.wc-watch').onclick = () => { track('welcome-watch'); endWelcome(); $('watchBtn').click(); };
@@ -882,6 +883,12 @@
     settings.seenHelp = true; saveSettings(); window.SBAudio.unlock();
   }
   boardEl.addEventListener('pointerdown', () => { if (welcomeOn) endWelcome(); }, true);   // touching the board is playing
+  if (window.SBPolish && $('helpFull')) {                                   // the welcome screen can be seen again from How to play
+    const li = document.createElement('li');
+    li.innerHTML = 'New here, or showing a friend? <button type="button" class="link" id="welcomeAgain">Show the welcome screen again</button>';
+    $('helpFull').appendChild(li);
+    $('welcomeAgain').onclick = () => { $('helpOverlay').hidden = true; if (!welcomeOn) showWelcome(); };
+  }
   /* v1.1.5: side panel can be folded away on a sideways phone (the button only shows there) */
   const SIDE_KEY = 'spellbound.sideClosed';
   function setSide(closed) {
