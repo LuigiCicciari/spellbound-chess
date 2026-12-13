@@ -83,7 +83,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.5.3');
+    worker = new Worker('engine.worker.js?v=1.5.4');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -857,6 +857,31 @@
     const d = document.querySelector('#helpOverlay .dialog'); if (d) d.scrollTop = 0;
   }
   $('helpBtn').onclick = () => showHelp(true);
+  /* polish: a brand-new visitor sees the board, the armies rising, and one clear way in. The panels wait (faded on a
+     desktop, folded away on a phone) until they play their first move, press Play, or open the puzzle. */
+  let welcomeOn = false;
+  function showWelcome() {
+    welcomeOn = true; document.body.classList.add('welcome');
+    const c = document.createElement('div'); c.className = 'welcome-card'; c.id = 'welcomeCard'; c.setAttribute('role', 'dialog'); c.setAttribute('aria-label', 'Welcome');
+    c.innerHTML = `<div class="wc-title">Stone armies that really fight</div>
+      <div class="wc-sub">You lead the pale army. Tap a piece, then a glowing square.</div>
+      <button type="button" class="btn primary wc-play">Play</button>
+      <div class="wc-links"><button type="button" class="link wc-puzzle">🧩 Today's puzzle</button><button type="button" class="link wc-watch">▶ Watch a battle</button></div>
+      <div class="wc-small">Casual practice with undo and hints. No sign-up.</div>`;
+    const bw = document.querySelector('.board-wrap');
+    if (window.matchMedia('(max-width: 700px)').matches) { c.classList.add('below'); bw.after(c); }   // phones: under the board, which stays clear
+    else bw.appendChild(c);
+    c.querySelector('.wc-play').onclick = () => { track('welcome-play'); endWelcome(); };
+    c.querySelector('.wc-puzzle').onclick = () => { track('welcome-puzzle'); endWelcome(); $('puzzleBtn').click(); };
+    c.querySelector('.wc-watch').onclick = () => { track('welcome-watch'); endWelcome(); $('watchBtn').click(); };
+    setTimeout(() => c.querySelector('.wc-play').focus({ preventScroll: true }), 50);
+  }
+  function endWelcome() {
+    if (!welcomeOn) return; welcomeOn = false;
+    document.body.classList.remove('welcome'); const c = $('welcomeCard'); if (c) c.remove();
+    settings.seenHelp = true; saveSettings(); window.SBAudio.unlock();
+  }
+  boardEl.addEventListener('pointerdown', () => { if (welcomeOn) endWelcome(); }, true);   // touching the board is playing
   /* v1.1.5: side panel can be folded away on a sideways phone (the button only shows there) */
   const SIDE_KEY = 'spellbound.sideClosed';
   function setSide(closed) {
@@ -3192,7 +3217,9 @@
   setInterval(checkVersion, 10 * 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
   if (!R.is3D && flatWhy) setTimeout(() => toast(`Showing the flat board: ${flatWhy}.`, 7000), 1200); // says why, so it can be fixed
-  if (!settings.seenHelp && !/[?&]g=/.test(location.search)) showHelp(false);   // v1.2.1: a challenge link goes straight to the challenge
+  const newVisitor = !settings.seenHelp && !profile.handle && !(store.get('spellbound.games.v1', []) || []).length;
+  if (window.SBPolish && newVisitor && !/[?&]g=/.test(location.search)) showWelcome();   // polish: a calm first screen
+  else if (!settings.seenHelp && !/[?&]g=/.test(location.search)) showHelp(false);   // v1.2.1: a challenge link goes straight to the challenge
   refreshLadder().then(() => flushPending(false));
   renderRewards();
   syncRewards(true);

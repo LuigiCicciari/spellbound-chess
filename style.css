@@ -545,3 +545,20 @@ body.friend-game .controls .mode-switch, body.friend-game .controls .comp-only, 
 .next-goal { flex: 1; min-width: 0; margin: 4px 8px 0 0; padding: 5px 10px; border-radius: 8px; background: rgba(142,197,232,0.08); border: 1px solid rgba(142,197,232,0.22);
   font-size: 13px; line-height: 1.35; color: #ECE8DF; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
 .next-goal .ng-go { white-space: nowrap; font-weight: 600; }
+
+/* v1.6 polish: the calm first screen (new visitors only) */
+.welcome-card { position: absolute; left: 50%; bottom: 9%; transform: translateX(-50%); z-index: 4; width: min(420px, 88%);
+  padding: 18px 20px 14px; border-radius: 14px; text-align: center; background: rgba(21,22,27,0.82); border: 1px solid rgba(216,210,196,0.22);
+  box-shadow: 0 12px 40px rgba(0,0,0,0.45); backdrop-filter: blur(4px); animation: wc-in .6s ease-out .9s both; }
+.welcome-card .wc-title { font-family: 'Cinzel', serif; font-size: 22px; color: #ECE8DF; letter-spacing: .02em; }
+.welcome-card .wc-sub { margin: 6px 0 14px; color: #A9A59B; font-size: 14px; }
+.welcome-card .wc-play { width: 100%; font-size: 18px; min-height: 48px; }
+.welcome-card .wc-links { display: flex; justify-content: center; gap: 18px; margin-top: 10px; font-size: 14px; }
+.welcome-card .wc-small { margin-top: 8px; font-size: 12px; color: #A9A59B; }
+@keyframes wc-in { from { opacity: 0; transform: translate(-50%, 14px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) { .welcome-card { animation: none; } }
+body.welcome .side { opacity: 0.18; pointer-events: none; transition: opacity .5s; }
+body.welcome .statusline, body.welcome .cam-reset { visibility: hidden; }
+@media (max-width: 900px) { body.welcome .side { display: none; } }
+.welcome-card.below { position: relative; left: auto; bottom: auto; transform: none; width: auto; margin: 12px 4px 0; animation-name: wc-in-below; }
+@keyframes wc-in-below { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
