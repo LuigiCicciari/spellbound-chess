@@ -1,10 +1,11 @@
--- Spellbound Chess: copy of the database taken right before supabase-update-v1.5.0.sql.
--- The project is on the Free plan, which has no scheduled backups, so this is the backup. Run it first, in the SQL
--- editor. It only adds a schema called backup_v141 (not reachable from the game) and changes nothing else.
--- For an off-site copy as well, export each table from the Table Editor (… → Export to CSV) after running this.
---
--- To restore one table later (example):  truncate public.players cascade; insert into public.players select * from backup_v141.players;
--- To restore one function's old code:     select def from backup_v141.functions where name = 'submit_game';  (then run that text)
+-- Spellbound Chess: in-database SNAPSHOT taken right before supabase-update-v1.5.0.sql. NOT A BACKUP.
+-- It copies each public table's rows and each function's definition into a private schema, backup_v141, in the
+-- same database. It does not keep RLS policies, grants, constraints, indexes, triggers or sign-in data, and it is
+-- lost with the project. Use it only to look up what a value or a function was before v1.5.0, for example:
+--   select * from backup_v141.players where player_id = '...';
+--   select def from backup_v141.functions where name = 'submit_game';
+-- Never restore the live tables from it. The restorable backup is supabase/backup/backup.ps1 (README, "Backup and
+-- restore"). It adds one schema, not reachable from the game, and changes nothing else.
 -- Drop it once v1.5.0 has been stable for a month:  drop schema backup_v141 cascade;
 
 begin;

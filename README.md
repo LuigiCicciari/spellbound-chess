@@ -79,7 +79,7 @@ Each browser also replays its games' moves and refuses to submit any that are il
 
 Newest first. Each one is run once in Supabase → SQL Editor, after the ones before it.
 
-- `supabase-backup-before-v1.5.0.sql`: run first. Copies every table and function definition into a private `backup_v141` schema (the Free plan has no scheduled backups)
+- `supabase-snapshot-before-v1.5.0.sql`: optional, after the backup. An in-database snapshot (rows and function definitions in a private `backup_v141` schema) for looking up old values. **Not a backup**: no policies, grants, constraints or sign-ins, and it is lost with the project. The backup is `supabase/backup/` (see "Backup and restore")
 - `supabase-verify-v1.5.0.sql`: run right after the update. Checks grants and RLS as the real `anon` and `authenticated` roles, the patched secret checks and the maintenance schedule; every row should say PASS
 - `supabase-update-v1.5.0.sql`: Optional accounts: `player_accounts` (one account ↔ one player), `player_keys` (revocable device keys), `player_key_ok()` used by the 5 functions that check a secret, fresh-sign-in checks (`account_ctx`, action-bound re-verification), notices, disputes, the account log, deletion jobs, anonymous diagnostics, and `account_maintenance()` scheduled hourly with pg_cron (retention and deletion retries). `supabase-rollback-v1.5.0.sql` is a compatibility rollback: it removes what browsers can call for accounts and keeps data, device keys and scheduled maintenance
 - `supabase-update-v1.4.1.sql`: Safer rewards and the shop: `reward_txns` ledger (each save and purchase ID counted once), `rewards_buy`, `reward_items` (prices), `reward_config` (`daily_cap`), the player's stored time zone. `supabase-rollback-v1.4.1.sql` undoes the functions
@@ -109,9 +109,11 @@ Everything below runs in Supabase → SQL Editor. Nothing here is reachable from
 
 Reports are limited per credential: 3 a day for each recovery code (current, or replaced within 180 days) and each device key, and 10 a day per player in all. A report never restricts the account; only `admin_hold` does.
 
+**Weekly check (daily in the first week after launch).** In the Table Editor, open `feedback` and read the rows where `done` is false. Reports about account links arrive there (`where_from = 'dispute'`), and so do account deletions that need a person (`where_from = 'maintenance'`). Maintenance adds one item when a deletion is still unfinished after a day, has failed 10 times, or was refused because the account has a player. Then run `select public.admin_maintenance_status();` and check that `last_run` is within the last two hours. Nothing emails you, so this check is how problems get noticed.
+
 **Is maintenance running?** `select public.admin_maintenance_status();` shows the last run, what it deleted, open disputes, and any account deletion whose sign-in removal failed 10 times (`deletions_exhausted`, with the last error). Runs are listed in `maintenance_runs`, and pg_cron's own history is in Supabase → Integrations → Cron. To run it by hand: `select public.account_maintenance();`.
 
-**A deletion that is stuck** (`deletions_exhausted` is not empty): the player is already deleted and the account can't be used. Fix the cause shown in `last_error`, delete the user in Supabase → Authentication → Users, then `update account_deletions set auth_deleted_at = now() where user_id = '<id>';`. The privacy policy promises this within 30 days of the request. `has_player` means the account has a player linked again, which shouldn't happen. Don't delete it: find out how.
+**A deletion that is stuck** (a `maintenance` item in `feedback`, or `deletions_exhausted` is not empty): the player is already deleted and the account can't be used. Fix the cause shown in `last_error`, delete the user in Supabase → Authentication → Users, then `update account_deletions set auth_deleted_at = now() where user_id = '<id>';`. The privacy policy promises this within 30 days of the request. `has_player` means the account has a player linked again, which shouldn't happen. Don't delete it: find out how. Mark the feedback item done when it's finished.
 
 **What is kept, and for how long**
 
@@ -139,6 +141,53 @@ Reports are limited per credential: 3 a day for each recovery code (current, or 
 3. `select public.admin_issue_code('<player_id>', 'verified by email <date>');` returns a new recovery code once. Send it only to that address. Their old code stops working; signed-in devices keep working.
 4. To sign out a lost device as well: `select public.admin_revoke_keys('<player_id>', 'lost device');`.
 
+
+## Backup and restore
+
+The project is on Supabase's Free plan, which has **no scheduled backups**. A backup is something you make yourself, on your Windows computer, with `supabase/backup/backup.ps1`. It is read-only on the database. It was tested by backing up and restoring into a separate database that starts like a new Supabase project. Every row, function, view, trigger, constraint, index, RLS policy and grant came back identical, and the restored copy passed the game's test suites.
+
+**What a backup contains:** the `public` schema (tables, views, functions, triggers, RLS policies, grants, default privileges), every row in it, and the sign-in accounts (`auth.users`, `auth.identities`). **What it does not contain** (not in any database backup): Auth settings, SMTP and email templates, API keys, Edge Functions and their secrets, sign-in sessions (people sign in again; device keys and recovery codes keep working), and pg_cron's schedule (the restore recreates it).
+
+**One-time setup:** install the PostgreSQL 17 command-line tools. The database is Postgres 17, and older tools refuse it. Use the EDB installer for PostgreSQL 17 (https://www.enterprisedb.com/downloads/postgres-postgresql-downloads) and tick only **Command Line Tools**. No database server is needed.
+
+**Making a backup**
+1. In Supabase, click **Connect**, choose **Session pooler**, and copy the connection string. If you don't know the database password, reset it in Project Settings → Database. Nothing in the game uses that password.
+2. Put the `supabase/backup` folder on your computer (it has `backup.ps1`, `restore.ps1`, `acl-export.sql` and `fingerprint.sql`). In PowerShell, in that folder, run `powershell -ExecutionPolicy Bypass -File backup.ps1`. Paste the connection string, then type the password (hidden).
+3. It writes `spellbound-backup-<date>/` next to the script and lists the rows per table. Copy that folder somewhere else as well (USB drive or cloud storage). It contains player data and sign-in emails, so keep it private.
+
+**Which recovery for which problem**
+
+| Problem | Recovery | Time |
+|---|---|---|
+| The migration fails while it runs | Nothing to do: it is one transaction, so nothing changed | none |
+| The migration ran, but the game misbehaves | `supabase-rollback-v1.5.0.sql` (a compatibility rollback: keeps data and device keys), then revert the GitHub release | minutes |
+| Data is damaged or the project is lost | Restore the backup into a **new** Supabase project (below) | about an hour |
+
+Supabase documents restoring a dump into a new project only. Don't restore over the live project.
+
+**Restoring into a new project**
+1. Create a new Supabase project (Free plan allows two).
+2. Run `powershell -ExecutionPolicy Bypass -File restore.ps1 -Backup <the spellbound-backup-... folder>` and give it the new project's Session pooler string and password. It refuses a project that already has tables. It restores in one transaction (all or nothing), turns on pg_cron and recreates the maintenance schedule if the backup has v1.5.0, then compares the result with the backup's fingerprint and says whether every item matches.
+3. In the new project, redo what a backup doesn't hold:
+   - Authentication → Sign In / Providers → Email: Confirm email on, email OTP length 6, expiry 600 seconds, secure email change on.
+   - Authentication → Emails → SMTP: host `smtp.resend.com`, port 465, user `resend`, password = the Resend API key, sender `play@mail.cicciari.com`, name Spellbound Chess. The two templates ("Magic link or OTP", "Confirm sign up") have the subject `Your Spellbound Chess code: {{ .Token }}` and a body showing the code.
+   - Edge Functions: deploy `friend`, `puzzle` and `submit-game` from `supabase/functions/`. Set the secret `SPELLBOUND_PUBLIC_KEY` to the new project's publishable key (otherwise they use the old one), and `SPELLBOUND_PUZZLES_URL` only if the puzzle file moved.
+   - `config.js`: `supabaseUrl` and `supabaseAnonKey` (the new publishable key). Publish it through GitHub.
+4. Run `supabase-verify-v1.5.0.sql` in the new project (for a v1.5.0 backup), and play a game.
+
+## Deploying v1.5.0
+
+Production stays unchanged until step 4. Stop at any step that doesn't pass.
+
+1. **Backup** (above), then send the backup folder to Claude. Claude restores it into a separate local database and compares the fingerprints. Go on only when every item matches.
+2. **Snapshot (optional):** run `supabase-snapshot-before-v1.5.0.sql` in the SQL editor.
+3. **Note the starting point:** `select count(*) from players;` (it was 3).
+4. **Migrate:** run `supabase-update-v1.5.0.sql` in the SQL editor. One transaction: if it fails, nothing changed (stop and report the error). It also turns on pg_cron and schedules the hourly maintenance.
+5. **Verify:** run `supabase-verify-v1.5.0.sql`. Every row must say PASS, and the player count must match step 3. If anything fails, run the rollback.
+6. **The old game still works:** on the live site (still v1.4.1), play a rated game and check that it saves (leaderboard) and that runes are earned.
+7. **Release:** mark the pull request ready and merge it. GitHub Pages updates in a minute or two. Open https://luigicicciari.github.io/spellbound-chess/config.js and check it says `appVersion: '1.5.0'`, then hard-refresh the game. Guests see no change (accounts are hidden).
+8. **Hidden-launch checks** with `?accounts=1` and a disposable email: sign in (you type the code), save a guest player, open it on a second device, sign that device out, check that the signed-out device can't save, try the same inside the Tableau embed, and delete the test account. Afterwards `feedback` has no `maintenance` item, and `admin_maintenance_status()` shows a recent run.
+9. **First week:** the weekly check (above) every day.
 
 ## Tableau Public
 

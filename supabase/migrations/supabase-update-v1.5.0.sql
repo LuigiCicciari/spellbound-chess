@@ -118,9 +118,11 @@ create table if not exists public.account_deletions (
   auth_deleted_at   timestamptz,
   attempts          integer not null default 0,
   last_error        text,
-  last_attempt_at   timestamptz
+  last_attempt_at   timestamptz,
+  alerted_at        timestamptz                     -- when a person was told about it (feedback inbox)
 );
 alter table public.account_deletions add column if not exists last_attempt_at timestamptz;
+alter table public.account_deletions add column if not exists alerted_at timestamptz;
 
 -- one row per maintenance run, so it can be seen working (kept 30 days)
 create table if not exists public.maintenance_runs (
@@ -770,6 +772,8 @@ begin
   get diagnostics n = row_count; out := out || jsonb_build_object('disputes', n);
   delete from public.account_actions a using public.account_deletions d                  -- a finished deletion's last records
    where a.user_id = d.user_id and d.auth_deleted_at < now() - interval '30 days';
+  delete from public.feedback f using public.account_deletions d
+   where f.where_from = 'maintenance' and f.client_id = 'maint-' || d.user_id::text and d.auth_deleted_at < now() - interval '30 days';
   delete from public.account_deletions where user_id in (select user_id from public.account_deletions
     where auth_deleted_at < now() - interval '30 days' limit p_batch);
   get diagnostics n = row_count; out := out || jsonb_build_object('deletion_jobs', n);
@@ -782,7 +786,25 @@ begin
               order by requested_at limit 20 loop
     perform public.account_delete_auth(uid); n := n + 1;
   end loop;
-  out := out || jsonb_build_object('deletion_retries', n,
+  out := out || jsonb_build_object('deletion_retries', n);
+  -- tell a person, once per job, in the feedback inbox: a deletion still unfinished after a day, out of retries,
+  -- or refused because the account has a player (the privacy policy promises completion within 30 days)
+  insert into public.feedback (message, name, client_id, where_from, context)
+  select left(format('Account deletion needs attention: requested %s, %s attempts, last error: %s. The player is already deleted; '
+                     || 'the sign-in is not. See README, "A deletion that is stuck". Must be finished by %s.',
+                     to_char(d.requested_at, 'YYYY-MM-DD HH24:MI TZ'), d.attempts, coalesce(d.last_error, 'none'),
+                     to_char(d.requested_at + interval '30 days', 'YYYY-MM-DD')), 1000),
+         'maintenance', 'maint-' || d.user_id::text, 'maintenance',
+         jsonb_build_object('user_id', d.user_id, 'attempts', d.attempts, 'requested_at', d.requested_at)
+    from public.account_deletions d
+   where d.auth_deleted_at is null and d.alerted_at is null
+     and (d.attempts >= 10 or d.requested_at < now() - interval '1 day' or d.last_error like 'has_player%')
+   limit 20;
+  update public.account_deletions d set alerted_at = now()
+   where d.auth_deleted_at is null and d.alerted_at is null
+     and exists (select 1 from public.feedback f where f.where_from = 'maintenance' and f.client_id = 'maint-' || d.user_id::text);
+  get diagnostics n = row_count; out := out || jsonb_build_object('deletion_alerts', n);
+  out := out || jsonb_build_object(
     'deletions_unfinished', (select count(*) from public.account_deletions where auth_deleted_at is null),
     'deletions_exhausted', (select count(*) from public.account_deletions where auth_deleted_at is null and attempts >= 10),
     'disputes_open', (select count(*) from public.link_disputes where status = 'open'));

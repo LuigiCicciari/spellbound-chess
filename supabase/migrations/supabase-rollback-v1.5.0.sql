@@ -3,8 +3,8 @@
 --
 -- This is not a full database rollback. It takes away what browsers can call for accounts, so the v1.4.1 game runs as
 -- before, and it keeps everything players depend on. Nothing is deleted. Tables, data, device keys and the scheduled
--- maintenance all stay. To remove v1.5.0's tables completely, restore the backup taken before the migration (that also
--- loses every game, rating and purchase since then).
+-- maintenance all stay. A full return to the pre-migration database means restoring the backup made with
+-- supabase/backup/backup.ps1 into a new project (README, "Backup and restore"); that also loses everything since.
 --
 -- What stays, on purpose:
 --  * player_keys, player_key_ok() and the 5 updated secret checks: signed-in devices keep playing on their device keys.
