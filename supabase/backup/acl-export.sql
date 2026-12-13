@@ -20,3 +20,14 @@ select format('GRANT EXECUTE ON FUNCTION public.%I(%s) TO %s;', p.proname, pg_ge
               case when a.grantee = 0 then 'PUBLIC' else quote_ident(pg_get_userbyid(a.grantee)) end)
   from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
  where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and a.grantee <> p.proowner order by 1;
+-- default privileges for objects postgres creates later in public: reset to exactly what they are now
+-- (a new project may start with different ones, and the dump can only add to them)
+select format('ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON %s FROM PUBLIC, anon, authenticated, service_role;', t.kw)
+  from (values ('r', 'TABLES'), ('S', 'SEQUENCES'), ('f', 'FUNCTIONS'), ('T', 'TYPES')) t(c, kw) order by t.kw;
+select format('ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT %s ON %s TO %s;', a.privilege_type, t.kw,
+              case when a.grantee = 0 then 'PUBLIC' else quote_ident(pg_get_userbyid(a.grantee)) end)
+  from (values ('r', 'TABLES'), ('S', 'SEQUENCES'), ('f', 'FUNCTIONS'), ('T', 'TYPES')) t(c, kw),
+       aclexplode((select d.defaclacl from pg_default_acl d where d.defaclrole = 'postgres'::regrole
+                     and d.defaclnamespace = 'public'::regnamespace and d.defaclobjtype = t.c::"char")) a
+ where a.grantee <> 'postgres'::regrole
+ order by 1;
