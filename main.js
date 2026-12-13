@@ -70,7 +70,7 @@
   let worker = null, reqId = 0;
   const pending = new Map();
   try {
-    worker = new Worker('engine.worker.js?v=1.5.0');
+    worker = new Worker('engine.worker.js?v=1.5.1');
     worker.onmessage = (e) => { const p = pending.get(e.data.id); if (p) { pending.delete(e.data.id); p(e.data); } };
     worker.onerror = () => { worker = null; };
   } catch (e) { worker = null; }
@@ -1335,6 +1335,7 @@
       renderAccount();
       return null;
     }
+    acct.msg = null; renderAccount();          // clear the "…ing" line; the caller says what happens next
     return r || { ok: true };
   }
   const say = (kind, text) => { acct.msg = { kind, text }; renderAccount(); };
@@ -1403,7 +1404,8 @@
       return;
     }
     await acctAdoptKey(r, rec, rec.player_id !== profile.player_id);
-    store.set(LINK, null);
+    store.set(LINK, null); acct.choice = null; // the "Save … to this account?" question is answered
+    await acctLoadStatus();                       // show the devices list now, not after the next reload
     track('account-linked');
     say('ok', `${r.handle} is saved to your account. This device now has its own key.`);
   }
@@ -1415,7 +1417,8 @@
       window.SBLadder.accountCall('account_restore', { p_key_id: rec.key_id, p_key_hash: await sha256(rec.key_secret), p_label: rec.label }));
     if (!r) { if (acct.msg && acct.msg.cat === 'not_fresh') acct.retryAfterCode = () => acctRestore(store.get(LINK, null)); return; }
     await acctAdoptKey(r, rec, r.player_id !== profile.player_id);
-    store.set(LINK, null);
+    store.set(LINK, null); acct.choice = null;
+    await acctLoadStatus(); renderAccount();
     track('account-restored');
   }
   // the device starts playing on its new key; a different player arrives through a guarded switch (this one is parked)
@@ -1595,6 +1598,20 @@
       h += '<div class="friend-head">PUT ASIDE ON THIS DEVICE</div><ul class="acct-devices">' + parked.map((p) => `<li>${esc(p.handle || 'Guest')}${p.revoked ? ' <span class="small">(signed out; sign in to bring it back)</span>' : ''} <button type="button" class="link" data-acct="unpark" data-pid="${p.player_id}">Switch to it</button> <button type="button" class="link" data-acct="remove-parked" data-pid="${p.player_id}">Remove…</button></li>`).join('') + '</ul>';
     }
     if (m) h += `<div class="acct-msg ${m.kind}" role="status">${m.kind === 'pending' ? '<span class="spinner" aria-hidden="true"></span> ' : ''}${esc(m.text)}${m.next ? ' <span class="small">' + esc(m.next) + '.</span>' : ''}${m.kind === 'error' && s && ['not_fresh', 'not_reverified', 'code_invalid', 'code_expired'].includes(m.cat) && acct.stage !== 'code' ? ' <button type="button" class="btn" data-acct="reconfirm">Send a new code</button>' : ''}${m.kind === 'error' ? ` <button type="button" class="link" data-acct="support">Can't get back in?</button>${m.ref ? ' <span class="small">Ref ' + esc(m.ref) + '</span>' : ''}` : ''}</div>`;
+    // while a code is being typed, keep that very input: replacing it drops the keyboard and the phone's "code from Mail"
+    // suggestion (iPhone) and the typed digits. Everything around it is redrawn.
+    const oldCode = $('acctCode'), oldRow = oldCode && oldCode.closest('.acct-row');
+    if (oldRow && oldRow.parentNode === panel && h.includes('id="acctCode"')) {
+      const t = document.createElement('template'); t.innerHTML = h;
+      const kids = [...t.content.childNodes], newRow = t.content.getElementById('acctCode').closest('.acct-row'), i = kids.indexOf(newRow);
+      if (i >= 0) {
+        const nb = newRow.querySelector('[data-acct=verify]'), ob = oldRow.querySelector('[data-acct=verify]');
+        if (nb && ob) { ob.disabled = nb.disabled; ob.textContent = nb.textContent; }
+        [...panel.childNodes].forEach((n) => { if (n !== oldRow) n.remove(); });
+        oldRow.before(...kids.slice(0, i)); oldRow.after(...kids.slice(i + 1));
+        return;
+      }
+    }
     panel.innerHTML = h;
   }
   if ($('accountPanel')) $('accountPanel').addEventListener('click', async (ev) => {
