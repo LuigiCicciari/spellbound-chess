@@ -123,7 +123,7 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 .pc.w .seam { stroke: #2B2A2F; } .pc.b .seam { stroke: #D8D2C4; }
 .pc .hollow { fill: #000; opacity: .55; }
 .pc .rune { filter: url(#glow); }
-.pc.w .rune { fill: #7FB8D8; } .pc.b .rune { fill: #F28E2B; }
+.pc.w .rune { fill: var(--rune-w, #7FB8D8); } .pc.b .rune { fill: var(--rune-b, #F28E2B); }
 .pc .crack { fill: none; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 80; stroke-dashoffset: 80; animation: crack .12s forwards; }
 .pc.w .crack { stroke: #2B2A2F; } .pc.b .crack { stroke: #D8D2C4; }
 @keyframes crack { to { stroke-dashoffset: 0; } }
@@ -567,3 +567,5 @@ body.welcome .statusline, body.welcome .cam-reset { visibility: hidden; }
 .welcome-card.below { z-index: 1; }
 .welcome-card.below { position: relative; left: auto; bottom: auto; transform: none; width: auto; margin: 12px 4px 0; animation-name: wc-in-below; }
 @keyframes wc-in-below { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+.sw-rune { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin: 0 3px; border: 1px solid rgba(0,0,0,.4); vertical-align: middle; }   /* v1.5.10 rune colour swatch */

@@ -1,5 +1,8 @@
 // Spellbound Chess: submit-game (Supabase Edge Function)
 //
+// v1.5.10: {action:'start'} hands out a game ticket; saves go to submit_game_v2, which counts a game only with its ticket
+// (see supabase-update-v1.5.10.sql). Deploy after that database update.
+//
 // Every rated game now comes through here. It replays the moves with the game's own rules and refuses a game
 // whose moves are illegal, whose move count doesn't match, or whose result doesn't fit the final position
 // (a claimed checkmate must really be checkmate, by the right side). Only then does it pass the game on to the
@@ -388,7 +391,8 @@ const reply = (status: number, body: unknown) => new Response(JSON.stringify(bod
 const PUBLIC_KEY = Deno.env.get('SPELLBOUND_PUBLIC_KEY') || 'sb_publishable_zT-gV7iMkd6PRbAbU0WGGA_MJBMTk5K';
 const DECIDED = { checkmate: true, stalemate: true, threefold: true, fifty_move: true, insufficient: true } as Record<string, boolean>;
 const FIELDS = ['p_player_id', 'p_secret', 'p_handle', 'p_level', 'p_player_color', 'p_result', 'p_termination',
-  'p_ply_count', 'p_pgn', 'p_start_rating', 'p_clock', 'p_app_version'];
+  'p_ply_count', 'p_pgn', 'p_start_rating', 'p_clock', 'p_app_version', 'p_ticket'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BODY = 16000;
 
 function check(b: any): string | null {
@@ -450,17 +454,27 @@ Deno.serve(async (req) => {
     if (raw.length > MAX_BODY) return reply(413, { message: 'Game not accepted: too long' });
     body = JSON.parse(raw);
   } catch { return reply(400, { message: 'bad request' }); }
-  const problem = check(body);
-  if (problem) return reply(400, { message: 'Game not accepted: ' + problem });
-  const clean: Record<string, unknown> = {};
-  for (const k of FIELDS) clean[k] = body[k] ?? null;   // only the fields submit_game takes
-
   const url = Deno.env.get('SUPABASE_URL')!;
   const service = serverKey();
   if (!service) return reply(500, { message: 'server key missing' });
   // new-style secret keys (sb_secret_...) go in the apikey header only; legacy service_role keys are JWTs
   const headers: Record<string, string> = { apikey: service, 'Content-Type': 'application/json' };
   if (service.startsWith('eyJ')) headers.Authorization = `Bearer ${service}`;
+
+  // v1.5.10: a rated game asks for a ticket when it starts; only a game saved with its ticket changes the rating
+  if (body && body.action === 'start') {
+    if (typeof body.p_player_id !== 'string' || !UUID.test(body.p_player_id)) return reply(400, { message: 'bad player' });
+    const args = { p_player_id: body.p_player_id, p_secret: typeof body.p_secret === 'string' ? body.p_secret.slice(0, 200) : null,
+      p_level: Number(body.p_level) | 0, p_color: body.p_color === 'b' ? 'b' : 'w' };
+    const res = await fetch(`${url}/rest/v1/rpc/game_ticket`, { method: 'POST', headers, body: JSON.stringify(args) });
+    return new Response(await res.text(), { status: res.status, headers: { ...cors, 'Content-Type': 'application/json' } });
+  }
+
+  const problem = check(body);
+  if (problem) return reply(400, { message: 'Game not accepted: ' + problem });
+  const clean: Record<string, unknown> = {};
+  for (const k of FIELDS) clean[k] = body[k] ?? null;   // only the fields submit_game takes
+  if (clean.p_ticket !== null && !(typeof clean.p_ticket === 'string' && UUID.test(clean.p_ticket))) clean.p_ticket = null;
   // the same game sent twice within 15 min (a retry after a lost reply): answer with the saved result, don't save it again.
   // (Short window, so two genuinely identical quick games far apart both count.)
   try {
@@ -470,7 +484,7 @@ Deno.serve(async (req) => {
     const dup = await fetch(q, { headers });
     if (dup.ok) { const rows = await dup.json(); if (rows.length) return reply(200, { ...rows[0], duplicate: true }); }
   } catch { /* no duplicate check: save normally */ }
-  const res = await fetch(`${url}/rest/v1/rpc/submit_game`, { method: 'POST', headers, body: JSON.stringify(clean) });
+  const res = await fetch(`${url}/rest/v1/rpc/submit_game_v2`, { method: 'POST', headers, body: JSON.stringify(clean) });
   const text = await res.text();
   return new Response(text, { status: res.status, headers: { ...cors, 'Content-Type': 'application/json' } });
 });
