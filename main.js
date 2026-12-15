@@ -66,15 +66,15 @@
     window.SBPolish = localStorage.getItem('spellbound.polishFlag') !== 'false';
   } catch (e) { window.SBPolish = true; }
   if (window.SBPolish) document.documentElement.classList.add('polish');
-  /* v1.7: the phone layout (board first, a tab bar, sheets that slide over the live board), tried with ?phone=1 and
-     remembered per browser; ?phone=0 turns it off. Only on a touch phone and never inside an embed (Tableau), so
-     desktops, tablets and dashboards keep today's layout. The layout itself lives in phone.js. */
+  /* v1.7: the phone layout (board first, a tab bar, sheets that slide over the live board). On by default since v1.7.6;
+     ?phone=0 turns it off for this browser (remembered), ?phone=1 turns it back on. Only on a touch phone and never
+     inside an embed (Tableau), so desktops, tablets and dashboards keep their layout. The layout lives in phone.js. */
   try {
-    if (/[?&]phone=1/.test(location.search)) localStorage.setItem('spellbound.phoneUI', 'true');
-    if (/[?&]phone=0/.test(location.search)) localStorage.removeItem('spellbound.phoneUI');
+    if (/[?&]phone=1/.test(location.search)) localStorage.removeItem('spellbound.phoneUI');
+    if (/[?&]phone=0/.test(location.search)) localStorage.setItem('spellbound.phoneUI', 'false');
     const inFrame = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
     const phoneSized = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 500;
-    window.SBPhone = localStorage.getItem('spellbound.phoneUI') === 'true' && phoneSized && !inFrame;
+    window.SBPhone = localStorage.getItem('spellbound.phoneUI') !== 'false' && phoneSized && !inFrame;
   } catch (e) { window.SBPhone = false; }
   if (window.SBPhone) {
     document.documentElement.classList.add('phone-ui');

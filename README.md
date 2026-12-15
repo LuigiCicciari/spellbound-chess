@@ -163,7 +163,9 @@ A retried save that already landed is answered from the reward ledger before any
 
 Since v1.6 everyone gets the polished look by default: the sky and round floor, the camera you can turn, capture close-ups (Close-ups: Off turns them off), the victory moment, the welcome card for new visitors, the result card with the runes you earned, and no empty rating or Moves boxes before your first game. Add `?polish=0` to the address to switch it off on that device (remembered), and `?polish=1` to switch it back on.
 
-## Phone layout (v1.7, behind a switch)
+## Phone layout (v1.7; on by default on phones since v1.7.6)
+
+Since v1.7.6 the phone layout is the default on touch phones. `?phone=0` switches back to the classic layout for that browser (remembered); `?phone=1` switches it on again. Desktops, tablets and embeds (Tableau) never use it.
 
 On a touch phone, `?phone=1` turns on the phone layout (remembered on that device; `?phone=0` turns it off): the board first, Undo/Hint/Danger (or Draw/Resign in a Rated or friend game) and More under it, a contextual main button (New game when idle, small during a match, the next level or Play again after a result), a tab bar (Play, Puzzle, Friends, Progress, Leaders), and sheets for New game, Progress, Leaderboard, More and Settings that slide over the live board. A Skip button ends a move's animation (a capture close-up included). It never turns on on a desktop, a tablet or inside an embed such as Tableau. The code is `phone.js` and the `html.phone-ui` rules in `style.css`; tests: `tests/ui/phone_v17.py`.
 
