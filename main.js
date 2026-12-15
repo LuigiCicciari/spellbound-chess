@@ -3240,7 +3240,8 @@
     $('friendShare').hidden = false;
     $('friendError').textContent = '';
     renderFriendList();
-    ($('friendShareBtn').hidden ? $('friendCopyBtn') : $('friendShareBtn')).focus();
+    setTimeout(() => $('friendShare').scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 350);   // in view, also in the phone sheet
+    ($('friendShareBtn').hidden ? $('friendCopyBtn') : $('friendShareBtn')).focus({ preventScroll: true });
   }
   $('friendShareBtn').onclick = async () => {
     if (!friendShareMsg) return;
@@ -3263,7 +3264,61 @@
   }
   setInterval(() => { if (!document.hidden) refreshFriendDot(); }, 120000);
 
+  /* v1.8.1: your friends: one row per person you played (last 30 days), head-to-head score, and one button: play the game
+     you have going, or Challenge, which starts a new game at once (a rematch of your last game, colours swapped) */
+  function friendPeople(list) {
+    const by = new Map();
+    for (const g of list || []) {
+      if (g.status === 'waiting' || !g.my_color) continue;
+      const name = oppOf(g); if (!name || name === 'a player who left') continue;
+      const p = by.get(name) || { name, w: 0, d: 0, l: 0, active: null, last: null, at: '' };
+      if (g.status === 'active') { if (!p.active || (g.my_turn && !p.active.my_turn)) p.active = g; }
+      else if (g.result) {
+        const won = (g.result === '1-0' && g.my_color === 'w') || (g.result === '0-1' && g.my_color === 'b');
+        if (g.result === '1/2-1/2') p.d++; else if (won) p.w++; else p.l++;
+        if (!p.last || (g.ended_at || '') > (p.last.ended_at || '')) p.last = g;
+      }
+      const t = g.last_move_at || g.ended_at || g.started_at || g.created_at || '';
+      if (t > p.at) p.at = t;
+      by.set(name, p);
+    }
+    const rank = (p) => (p.active && p.active.my_turn ? 2 : p.active ? 1 : 0);
+    return [...by.values()].filter((p) => p.active || p.last).sort((a, b) => rank(b) - rank(a) || (b.at > a.at ? 1 : b.at < a.at ? -1 : 0));
+  }
+  function renderFriendPeople() {
+    const people = friendPeople(friendList);
+    $('friendPeopleWrap').hidden = !people.length;
+    $('friendPeople').innerHTML = people.map((p) => {
+      const n = (k, one, many) => `<b>${k}</b> ${k === 1 ? one : many}`;
+      const score = `<span class="fp-score">You: ${n(p.w, 'win', 'wins')} · ${n(p.l, 'loss', 'losses')}${p.d ? ` · ${n(p.d, 'draw', 'draws')}` : ''}</span>`;
+      const status = p.active ? (p.active.my_turn ? 'Your move' : `${esc(p.name)}'s move`) : `last game ${ago(p.last.ended_at)}`;
+      const btn = p.active ? `<button class="btn${p.active.my_turn ? ' primary' : ''}" data-act="open" data-id="${p.active.id}">${p.active.my_turn ? 'Play' : 'Open'}</button>`
+        : `<button class="btn primary" data-act="challenge" data-id="${p.last.id}">Challenge</button>`;
+      return `<div class="fp-row${p.active && p.active.my_turn ? ' my-turn' : ''}"><span class="fp-who"><span class="fp-name"><b>${esc(p.name)}</b> <span class="small">${status}</span></span>${score}</span><span class="fg-btns">${btn}</span></div>`;
+    }).join('');
+  }
+  async function friendChallengeAsk(g) { if (await leaveCurrentOk()) friendChallenge(g); }
+  async function friendChallenge(g) {
+    if (friendBusy) return;
+    friendBusy = true; $('friendError').textContent = '';
+    const opp = oppOf(g), r = await fcall('create', Object.assign({ rematch_of: g.id }, named()));
+    friendBusy = false;
+    if (r.error) { $('friendError').textContent = friendErr(r); return; }
+    track('friend-challenge-again');
+    await openFriendGame(r);
+    refreshFriendDot();
+    friendShare(r.code, r.my_color === 'b' ? `New game, ${opp}! You're White: your move in our Spellbound Chess game.`
+      : `New game, ${opp}! I'm White. Watch for my first move in our Spellbound Chess game.`, 'Game started. Let them know:');
+  }
+  $('friendPeople').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-act]'); if (!b) return;
+    const g = (friendList || []).find((x) => x.id === b.dataset.id); if (!g) return;
+    if (b.dataset.act === 'challenge') { friendChallengeAsk(g); }
+    else friendOpen(g, b);
+  });
+
   function renderFriendList() {
+    renderFriendPeople();
     const box = $('friendList');
     if (!friendList) { box.innerHTML = '<div class="small">Loading your games…</div>'; return; }
     if (!friendList.length) { box.innerHTML = '<div class="small">No friend games yet. Create a link above and send it to someone.</div>'; return; }
@@ -3298,15 +3353,16 @@
       if (r.error) { $('friendError').textContent = friendErr(r); return; }
       if (friend && friend.id === g.id) newGame();
       refreshFriendDot();
-    } else if (act === 'open') {
-      if (!(friend && friend.id === g.id) && !(await leaveCurrentOk())) return;
-      b.disabled = true;
-      const r = await fcall('get', { game_id: g.id });
-      b.disabled = false;
-      if (r.error) { $('friendError').textContent = friendErr(r); return; }
-      openFriendGame(r);
-    }
+    } else if (act === 'open') friendOpen(g, b);
   });
+  async function friendOpen(g, b) {
+    if (!(friend && friend.id === g.id) && !(await leaveCurrentOk())) return;
+    b.disabled = true;
+    const r = await fcall('get', { game_id: g.id });
+    b.disabled = false;
+    if (r.error) { $('friendError').textContent = friendErr(r); return; }
+    openFriendGame(r);
+  }
 
   /* opening a challenge link: ?g=CODE */
   async function handleFriendLink() {
