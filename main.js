@@ -528,10 +528,16 @@
     if (unrated) { el.textContent = 'Unrated game'; $('saveBtn').textContent = 'Not rated'; }
     $('saveBtn').hidden = !rated();
     if (!rated()) { $('saveBtn').disabled = true; $('saveBtn').textContent = 'Casual game'; el.className = 'result-delta neutral'; el.textContent = 'Not rated'; $('saveNote').textContent = 'Switch to Rated before your next game to play for the leaderboard.'; }
-    // v1.1.9: a Casual win is the moment to invite a newcomer onto the leaderboard (no sign-up, one name)
-    const invite = !rated() && res === 'W' && !profile.handle && window.SBLadder.isLiveConfigured();
-    $('joinBtn').hidden = !invite;
-    if (invite) $('saveNote').textContent = 'Nice win! Pick a name (no sign-up) and your next game is Rated, so wins like this climb the leaderboard.';
+    // v1.1.9 / v1.8: after a Casual game, invite a newcomer onto the leaderboard (no sign-up, one name), whatever the result;
+    // a player who already has a name gets one tap to make the next game Rated
+    const long = game.sanHistory.length >= 2, live = window.SBLadder.isLiveConfigured();
+    const invite = !rated() && long && live && !profile.handle;
+    const nudge = !rated() && long && live && !!profile.handle && settings.mode !== 'rated';
+    $('joinBtn').hidden = !(invite || nudge);
+    $('joinBtn').textContent = invite ? 'Pick a name' : 'Play rated next';
+    if (invite) $('saveNote').textContent = res === 'W' ? 'Nice win! Pick a name (no sign-up) and your next game is Rated, so wins like this climb the leaderboard.'
+      : 'Want games to count? Pick a name (no sign-up) and your next game is Rated, on the leaderboard.';
+    else if (nudge) $('saveNote').textContent = 'Rated games count on the leaderboard. Casual stays for practice.';
     else if (game.sanHistory.length < 2) { $('saveBtn').disabled = true; $('saveBtn').textContent = 'Too short to rate'; el.textContent = ''; $('saveNote').textContent = ''; }
     $('reportBtn').hidden = game.sanHistory.length < 2;
     $('resultOverlay').hidden = false;
@@ -564,9 +570,20 @@
     $('nextStepText').textContent = text; $('nextStepBtn').textContent = btn;
   }
   $('nextStepBtn').onclick = () => { if (nextAction) nextAction(); };
+  // v1.8: one way onto the leaderboard from the result card, the welcome card and the leaderboard itself
+  async function joinRated(from) {
+    track('join-rated-' + from);
+    if (!profile.handle && !(await askName())) return false;
+    setMode('rated'); renderJoin();
+    return true;
+  }
+  function renderJoin() {
+    const j = $('ladderJoin'); if (!j) return;
+    j.hidden = !!profile.handle || !window.SBLadder.isLiveConfigured();
+  }
+  $('ladderJoinBtn').onclick = () => joinRated('ladder');
   $('joinBtn').onclick = async () => {
-    if (!(await askName())) return;
-    setMode('rated');
+    if (!(await joinRated('result'))) return;
     $('joinBtn').hidden = true;
     $('saveNote').textContent = `You're in, ${profile.handle}! Your next game is Rated.`;
     toast(`You're in, ${profile.handle}! Your next game is Rated.`, 4000);
@@ -943,8 +960,8 @@
     c.innerHTML = `<div class="wc-title">Stone armies that really fight</div>
       <div class="wc-sub">You lead the pale army. Tap a piece, then a glowing square.</div>
       <button type="button" class="btn primary wc-play">Play</button>
-      <div class="wc-links"><button type="button" class="link wc-puzzle">🧩 Today's puzzle</button><button type="button" class="link wc-watch">▶ Watch a battle</button></div>
-      <div class="wc-small">Casual practice with undo and hints. No sign-up.</div>`;
+      <div class="wc-links"><button type="button" class="link wc-puzzle">🧩 ${window.SBPhone ? 'Puzzle' : "Today's puzzle"}</button><button type="button" class="link wc-watch">▶ ${window.SBPhone ? 'Watch' : 'Watch a battle'}</button>${!profile.handle && window.SBLadder.isLiveConfigured() ? '<button type="button" class="link wc-rated">🏆 Play rated</button>' : ''}</div>
+      <div class="wc-small">Casual practice with undo and hints. No sign-up. Pick a name any time to play Rated and climb the leaderboard.</div>`;
     const bw = document.querySelector('.board-wrap');
     // the board stays clear: phones put the card under the board; wider screens use the side column, which waits
     if (window.matchMedia('(max-width: 900px)').matches) { c.classList.add('below'); bw.after(c); }
@@ -952,6 +969,7 @@
     c.querySelector('.wc-play').onclick = () => { track('welcome-play'); endWelcome(); };
     c.querySelector('.wc-puzzle').onclick = () => { track('welcome-puzzle'); endWelcome(); $('puzzleBtn').click(); };
     c.querySelector('.wc-watch').onclick = () => { track('welcome-watch'); endWelcome(); $('watchBtn').click(); };
+    const wr = c.querySelector('.wc-rated'); if (wr) wr.onclick = async () => { if (await joinRated('welcome')) endWelcome(); };
     setTimeout(() => c.querySelector('.wc-play').focus({ preventScroll: true }), 50);
   }
   function endWelcome() {
@@ -1840,6 +1858,7 @@
   }
 
   function renderRating() {
+    renderJoin();
     const me = myStats();
     $('handle').textContent = profile.handle || 'Unnamed player';
     $('rating').textContent = fmt(me.rating) + (me.games > 0 && me.games < window.SBLadder.PROVISIONAL ? '?' : '');
