@@ -33,14 +33,21 @@ async def main():
         b = await p.chromium.launch(args=GL)
         iph, gal = p.devices['iPhone 13'], p.devices['Galaxy S9+']
 
-        # 1 flag: off by default; on with ?phone=1; remembered; off with ?phone=0
+        # 1 switch: on by default on a phone (v1.7.6); ?phone=0 turns it off and is remembered; ?phone=1 turns it back on
         c = await ctx_for(b, iph); pg = await page(c, 'http://localhost:8765/index.html?x=1')
-        check('1a off by default on a phone', not await pg.evaluate("document.documentElement.classList.contains('phone-ui')"))
+        await pg.wait_for_timeout(3000)
+        dflt = await pg.evaluate("document.documentElement.classList.contains('phone-ui') && !!document.getElementById('phTabs')")
+        check('1a on by default on a phone', dflt)
+        await pg.goto('http://localhost:8765/index.html?phone=0'); await pg.wait_for_timeout(6000)
+        off = await pg.evaluate("document.documentElement.classList.contains('phone-ui')")
+        await pg.goto('http://localhost:8765/index.html'); await pg.wait_for_timeout(6000)
+        off_kept = await pg.evaluate("document.documentElement.classList.contains('phone-ui')")
+        check('1e ?phone=0 turns it off, and it is remembered', not off and not off_kept, (off, off_kept))
         await pg.goto('http://localhost:8765/index.html?phone=1'); await pg.wait_for_timeout(9000)
         on = await pg.evaluate("document.documentElement.classList.contains('phone-ui') && !!document.getElementById('phTabs')")
         await pg.goto('http://localhost:8765/index.html'); await pg.wait_for_timeout(8000)
         kept = await pg.evaluate("document.documentElement.classList.contains('phone-ui')")
-        check('1b ?phone=1 turns it on, and it is remembered', on and kept, (on, kept))
+        check('1b ?phone=1 turns it back on, and it stays on', on and kept, (on, kept))
         vp = await pg.evaluate("document.querySelector('meta[name=viewport]').content")
         check('1c the page reaches the screen edges for safe areas (viewport-fit=cover)', 'viewport-fit=cover' in vp, vp)
         lay = await pg.evaluate("""(() => { const r = (s) => { const e = document.querySelector(s); const x = e.getBoundingClientRect(); return [Math.round(x.top), Math.round(x.bottom), Math.round(x.height), Math.round(x.width)]; };
@@ -271,7 +278,6 @@ async def main():
         check('11a desktop: the flag changes nothing (side panel, no tab bar)', d == [False, False, 'flex'] or (not d[0] and not d[1] and d[2] != 'none'), d)
         await c.close()
         c = await ctx_for(b, iph); pg = await c.new_page()
-        await pg.goto('http://localhost:8765/index.html?phone=1'); await pg.wait_for_timeout(6000)     # flag stored on this device
         await pg.goto('http://localhost:8766/parent.html'); await pg.wait_for_timeout(10000)
         fr = pg.frames[1]
         e = await fr.evaluate("[document.documentElement.classList.contains('phone-ui'), !!document.getElementById('phTabs')]")
