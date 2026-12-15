@@ -83,6 +83,7 @@ Newest first. Each one is run once in Supabase → SQL Editor, after the ones be
 - `supabase-verify-v1.5.0.sql`: run right after the update. Checks grants and RLS as the real `anon` and `authenticated` roles, the patched secret checks and the maintenance schedule; every row should say PASS
 - `supabase-update-v1.5.0.sql`: Optional accounts: `player_accounts` (one account ↔ one player), `player_keys` (revocable device keys), `player_key_ok()` used by the 5 functions that check a secret, fresh-sign-in checks (`account_ctx`, action-bound re-verification), notices, disputes, the account log, deletion jobs, anonymous diagnostics, and `account_maintenance()` scheduled hourly with pg_cron (retention and deletion retries). `supabase-rollback-v1.5.0.sql` is a compatibility rollback: it removes what browsers can call for accounts and keeps data, device keys and scheduled maintenance
 - `supabase-update-v1.5.8.sql`: Limits against scripted spam and an hourly health watch (see "Spam limits and the health watch"). `supabase-verify-v1.5.8.sql` checks it; `supabase-rollback-v1.5.8.sql` undoes it and keeps every row
+- `supabase-update-v1.5.10.sql`: Game tickets and the "counts / doesn't count" rules for rated games, too-quick puzzle solves left off the board, and rune colours in the shop (see "Fair play rules"). Then deploy the `submit-game` and `puzzle` Edge Functions from the same release. `supabase-verify-v1.5.10.sql` checks it; `supabase-rollback-v1.5.10.sql` undoes it (redeploy the v1.5.9 Edge Functions first) and keeps every row
 - `supabase-update-v1.4.1.sql`: Safer rewards and the shop: `reward_txns` ledger (each save and purchase ID counted once), `rewards_buy`, `reward_items` (prices), `reward_config` (`daily_cap`), the player's stored time zone. `supabase-rollback-v1.4.1.sql` undoes the functions
 - `supabase-update-v1.4.0.sql`: Quests, badges (and later unlocks) saved online: `rewards_merge_extra()` merges each device's progress so nothing earned is lost
 - `supabase-update-v1.3.2.sql`: Unique player names: renames existing duplicates (Filippo2), refuses taken names, `handle_available()` for the name box
@@ -157,6 +158,20 @@ Since v1.5.8 the database refuses floods from a script, while a real player neve
 A retried save that already landed is answered from the reward ledger before any limit, so nothing is ever credited twice; the ledger is never pruned.
 
 `health_watch()` runs hourly (pg_cron job `spellbound-health-watch`). When the database passes `alert_db_mb` (300 MB, of the Free plan's 500 MB) or the last 24 hours bring more than `alert_new_players_day` new players (300), `alert_syncs_day` reward saves (20,000) or `alert_feedback_day` feedback messages (200), it leaves one note a day per measure in the feedback inbox (where_from `maintenance`). If the note isn't explained by real players: look at the newest rows in `players`, hide spam names with `hidden`, and lower the matching limit. Run `select public.health_watch();` in the SQL editor to see the current numbers.
+
+## Fair play rules (v1.5.10)
+
+A browser game can't be made cheat-proof: the player's own device plays the game, and anyone can send the server a made-up game or ask a chess engine for the puzzle answer. So the server makes cheating slow and limits what it can win. Every game is still saved; one that breaks a rule is saved as "not counted" (no rating change, not on the boards), and the game says why.
+
+| Rule | Setting (default) | Not counted as |
+| --- | --- | --- |
+| A rated game gets a ticket from the server when it starts; the save must bring it back (same player, level and colour, used once, under 8 days old). No ticket: offline at the start, or an older page | `tickets_per_hour_player` (60), `tickets_per_hour_site` (3,000) | `no_ticket`, `bad_ticket` |
+| A win or draw can't come faster than `win_min_seconds` (15) or `win_ms_per_ply` (500 ms) per move after its ticket | as named | `too_fast` |
+| A win at a level more than `implausible_gap` (800) above your rating (level 1 = 400 … level 7 = 2,800) | `implausible_gap` | `implausible` |
+| Net rating gain per player per UTC day | `rating_gain_per_day` (200) | counted, but the gain is trimmed (`daily_cap`) |
+| A puzzle solve faster than `puzzle_floor_ms` (5 s) plus `puzzle_floor_per_move_ms` (2 s) for each extra move is solved but not ranked; under 3 s is refused, as before | as named | `puzzle_results.ranked = false` |
+
+The reasons are in `games.not_counted_reason`. To look for trouble: `select not_counted_reason, count(*) from games where created_at > now() - interval '7 days' group by 1;`
 
 ## Backup and restore
 

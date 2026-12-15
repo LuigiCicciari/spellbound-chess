@@ -461,7 +461,9 @@ Deno.serve(async (req) => {
         const p = await puzzleFor(day);
         if (!Array.isArray(b.moves) || b.moves.length > 20 || !solves(p, b.moves)) return reply(400, { message: 'Puzzle not accepted: that line does not solve it' });
       }
-      return await rpc('puzzle_finish', { ...who, p_day: day, p_solved: solved, p_mistakes: Math.max(0, Math.min(99, Number(b.mistakes) | 0)) });
+      // v1.5.10: puzzle_finish_v2 marks a solve faster than a person could manage as solved but not ranked
+      return await rpc('puzzle_finish_v2', { ...who, p_day: day, p_solved: solved, p_mistakes: Math.max(0, Math.min(99, Number(b.mistakes) | 0)),
+        p_player_moves: Array.isArray(b.moves) ? Math.min(20, b.moves.length) : 1 });
     }
     return reply(400, { message: 'unknown action' });
   } catch (e) {

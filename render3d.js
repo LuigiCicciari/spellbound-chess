@@ -378,6 +378,11 @@ export function create(container) {
     paint(MAT.w.stone, w, 7); MAT.w.trim.color.setHex(w.trim);
     paint(MAT.b.stone, b, 13); MAT.b.trim.color.setHex(b.trim);
     paint(lightTile, t.light || CLASSIC.light, 21); paint(darkTile, t.dark || CLASSIC.dark, 34);
+    // v1.5.10: rune colours (pieces' runes, the floor circle's turn colour, embers)
+    const rw = parseInt(String((t.runes && t.runes.w) || '#7FB8D8').slice(1), 16), rb = parseInt(String((t.runes && t.runes.b) || '#F28E2B').slice(1), 16);
+    MAT.w.rune.color.setHex(rw); MAT.w.rune.emissive.setHex(rw); MAT.b.rune.color.setHex(rb); MAT.b.rune.emissive.setHex(rb);
+    TURN_COLORS.w = rw; TURN_COLORS.b = rb;
+    if (runeState.side && !runeState.inCheck) runeState.target.setHex(TURN_COLORS[runeState.side] || rw);
   }
   const tileGeo = new THREE.BoxGeometry(0.985, 0.08, 0.985);
   for (let s = 0; s < 64; s++) {
@@ -466,6 +471,7 @@ export function create(container) {
   const TURN_COLORS = { w: 0x7FB8D8, b: 0xF28E2B };
   function setTurn(side, inCheck) {
     if (side !== runeState.side) { runeState.side = side; audio('turn'); } // the runes change color (no flare) when the turn passes
+    runeState.inCheck = !!inCheck;
     runeState.target.setHex(inCheck ? 0xff6a1a : TURN_COLORS[side] || 0x7FB8D8); runeState.targetGlow = inCheck ? 1.0 : 0.85;
   }
   function setAlert(kind, side) { if (kind === 'mate') { runeState.target.setHex(TURN_COLORS[side] || 0xffffff); runeState.targetGlow = 1.4; flare(1.6); } }
@@ -564,7 +570,7 @@ export function create(container) {
       shards.push({ m, v, av: new THREE.Vector3(Math.random() * 12 - 6, Math.random() * 12 - 6, Math.random() * 12 - 6), life: 0, sz });
     }
     for (let i = 0; i < 2; i++) { // the glowing eyes wink out last
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 4), new THREE.MeshBasicMaterial({ color: side === 'w' ? 0x7FB8D8 : 0xF28E2B, transparent: true }));
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 4), new THREE.MeshBasicMaterial({ color: TURN_COLORS[side] || 0x7FB8D8, transparent: true }));
       e.position.set(center.x + (i ? 0.05 : -0.05), h * 0.8, center.z); fxG.add(e);
       shards.push({ m: e, v: new THREE.Vector3((Math.random() - 0.5) * 1.5, 1.2, (Math.random() - 0.5) * 1.5), av: new THREE.Vector3(), life: 0, sz: 0.03, glow: true });
     }

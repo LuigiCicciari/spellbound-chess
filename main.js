@@ -46,6 +46,10 @@
   let promoResolve = null, confirmResolve = null; // open dialogs that must close when a game ends
   let gameToken = 0;
   let unrated = false;   // true if this game fell back from Stockfish to the built-in engine
+  let gameTicket = null; // v1.5.10: the server's ticket for the rated game in progress
+  // v1.5.10: a returning player on a new phone or computer hits one of these; tell them how to bring their player over
+  const NAME_TAKEN = 'That name is taken. If it’s yours from another phone or computer, open ✎ there, copy your Recovery code, and paste it here under "Recovery code". Otherwise, try another name.';
+  const NEW_DEVICE = 'This player is set up on another phone or computer. Open ✎ there, copy your Recovery code, and paste it here under ✎ → "Recovery code" to play as them on this device.';
   let mode = settings.mode; // 'casual' | 'rated', fixed for the whole game once it starts
   const rated = () => mode === 'rated';
   let clock = null;      // { w, b, inc, run, last } in ms when clock mode is on
@@ -292,7 +296,7 @@
     $('resultOverlay').hidden = true; $('promo').hidden = true; $('hintPanel').hidden = true;
     R.setThinking('w', false); R.setThinking('b', false); R.showArrow(-1);
     game = new Game(); lastMove = null; gameOver = null; selected = null; savedThisGame = false; gameStart = Date.now(); gameGid = newGid();
-    unrated = false;
+    unrated = false; gameTicket = null;
     mode = settings.mode; updateMode();
     watching = false; $('watchBtn').textContent = '▶ Watch';
     initClock();
@@ -307,9 +311,21 @@
       if (token !== gameToken) return;
     }
     clockStart(game.turn);
+    requestTicket();
     if (game.turn === playerColor) { phase = 'player'; setStatus('Your move'); }
     else { phase = 'engine'; engineTurn(); }
     updateButtons();
+  }
+  /* v1.5.10: a rated game gets a ticket from the server as it starts; the save sends it back, and only a game with its
+     ticket changes the rating. Offline at the start (or the server busy) just means this game won't count. */
+  function requestTicket() {
+    if (!rated() || watching || puzzle || friend || !profile.player_id) return;
+    const gid = gameGid, lv = level, col = playerColor;
+    window.SBLadder.gameTicket(profile.player_id, profile.secret, lv, col).then((t) => {
+      if (gid !== gameGid || !t) return;
+      gameTicket = t;
+      if (phase !== 'over') notePending();         // the unsent "resigned" copy carries the ticket too
+    });
   }
 
   /* v1.1.11: in a Casual game, once the stones are hopelessly behind (down a queen or more after move 10, and you
@@ -535,7 +551,7 @@
       player_id: profile.player_id, handle: profile.handle, level, engine_elo: LEVELS[level].elo, player_color: playerColor,
       result: res, termination: reason, ply_count: game.sanHistory.length, pgn: game.pgn(),
       app_version: (window.SB_CONFIG && window.SB_CONFIG.appVersion) || '1.1.4',
-      start_rating: profile.start || null, clock: clock ? settings.clock : null,
+      start_rating: profile.start || null, clock: clock ? settings.clock : null, ticket: gameTicket || null,
     };
   }
   /* A rated game in progress is kept as "resigned" in this browser, so closing the page or starting over
@@ -605,9 +621,20 @@
     const after = myStats().rating;
     countUp($('rating'), before, after);
     $('saveBtn').textContent = 'Saved ✓';
-    $('saveNote').textContent = r.mode === 'live' ? 'Saved to the leaderboard.' : 'Saved in this browser (online leaderboard not connected).';
+    $('saveNote').textContent = r.mode !== 'live' ? 'Saved in this browser (online leaderboard not connected).'
+      : r.counted === false ? notCountedText(r.reason)
+      : r.reason === 'daily_cap' ? "Saved. You've reached today's rating gain limit (+200), so this win added less. More tomorrow!"
+      : 'Saved to the leaderboard.';
   }
 
+  function notCountedText(reason) {
+    return 'Saved, but it doesn’t count toward your rating: ' + ({
+      no_ticket: 'the game started while the leaderboard couldn’t be reached (offline, or an older version of the page).',
+      bad_ticket: 'the server couldn’t match it to a game it saw start.',
+      too_fast: 'it finished faster than a real game can be played.',
+      implausible: 'that level is far above your current rating. Climb a level or two at a time and your wins will count.',
+    }[reason] || 'the server couldn’t check it.');
+  }
   function countUp(node, a, b) {
     const t0 = performance.now(), dur = 900;
     const step = (now) => { const t = Math.min(1, (now - t0) / dur); node.textContent = fmt(a + (b - a) * (1 - Math.pow(1 - t, 3))); if (t < 1) requestAnimationFrame(step); };
@@ -1219,7 +1246,7 @@
         if (n.toLowerCase() !== (profile.handle || '').toLowerCase()) {   // v1.3.2: one player per name
           $('nameError').textContent = 'Checking the name…';
           const free = await window.SBLadder.nameAvailable(n, profile.player_id);
-          if (free === false) { $('nameError').textContent = 'That name is taken. Try another, or add a number.'; return; }
+          if (free === false) { $('nameError').textContent = NAME_TAKEN; return; }
           $('nameError').textContent = '';
         }
         const renamed = profile.handle && profile.handle !== n;
@@ -2169,7 +2196,11 @@
         const started = await p.serverStarted;
         if (started && !started.error && !started.finished) {
           const r = await window.SBLadder.puzzleFinish(profile, day, solved, p.line, p.mistakes);
-          if (r && !r.error) { rec = { ...rec, ms: Number(r.ms) || rec.ms, server: true, rank: r.rank, of: r.of, streak: r.streak }; }
+          if (r && !r.error) {
+            rec = { ...rec, ms: Number(r.ms) || rec.ms, server: true, rank: r.rank, of: r.of, streak: r.streak };
+            // v1.5.10: a solve faster than a person could manage counts as solved, but isn't ranked on the board
+            if (r.ranked === false) note = `Solved! Too quick to rank, though: the board only lists solves of ${Math.round((Number(r.floor_ms) || 5000) / 1000)} seconds or more.`;
+          }
           else note = r && r.transient ? "Couldn't reach the puzzle board; your result is saved in this browser." : `Not saved on the board: ${(r && r.error) || 'unknown error'}.`;
         } else if (started && started.error) note = started.transient ? "Couldn't reach the puzzle board; your result is saved in this browser." : `Not on the board: ${started.error}.`;
       }
@@ -2622,8 +2653,18 @@
     { id: 'board-classic', kind: 'board', price: 0, name: 'Hall Flagstones', text: 'The classic board.' },
     { id: 'board-marble', kind: 'board', price: 200, name: 'Grey Marble', text: 'Veined grey and slate marble.' },
     { id: 'board-moss', kind: 'board', price: 200, name: 'Mossy Ruins', text: 'Lichen and moss-green stone.' },
+    // v1.5.10: rune colours (the glowing marks on the pieces, the floor circle and the embers). Every pair stays easy to
+    // tell apart with colour blindness (checked with simulated protan/deutan/tritan vision).
+    { id: 'rune-classic', kind: 'rune', price: 0, name: 'Moon & Ember', text: 'The classic blue and orange runes.' },
+    { id: 'rune-frost', kind: 'rune', price: 250, name: 'Frost & Gold', text: 'Ice-blue and gold runes.' },
+    { id: 'rune-violet', kind: 'rune', price: 250, name: 'Violet & Amber', text: 'Violet and amber runes.' },
+    { id: 'rune-jade', kind: 'rune', price: 250, name: 'Jade & Plum', text: 'Jade-green and plum runes.' },
   ];
   const THEMES = {
+    'rune-classic': { runes: { w: '#7FB8D8', b: '#F28E2B' } },
+    'rune-frost': { runes: { w: '#9FD7F5', b: '#F2C94C' } },
+    'rune-violet': { runes: { w: '#A98BE0', b: '#FFB347' } },
+    'rune-jade': { runes: { w: '#63D29B', b: '#C46BC9' } },
     'stone-frost': { w: { color: 0xEEF4F8, tex: '#eef4f8', vein: 'rgba(100,135,165,0.35)', trim: 0xA6BAC8 }, b: { color: 0x4a5878, tex: '#b9c4d8', vein: 'rgba(25,35,60,0.4)', trim: 0x2E3850 },
       flat: { w: '#EEF4F8', wl: '#26324A', b: '#202A3E', bl: '#D5DEEA' } },
     'stone-jade': { w: { color: 0xE3EBD9, tex: '#e3ebd9', vein: 'rgba(95,125,95,0.35)', trim: 0xA8B08E }, b: { color: 0x4a5e52, tex: '#bccabe', vein: 'rgba(20,40,28,0.4)', trim: 0x2C3A31 },
@@ -2637,11 +2678,12 @@
   function chosen(r, kind) { const eq = (r.extra && r.extra.eq) || {}; const id = eq[kind]; return id && THEMES[id] && owns(r, id) ? id : `${kind}-classic`; }
   function applyTheme(r = rewards()) {
     if (!R || !R.setTheme) return;
-    const st = THEMES[chosen(r, 'stone')] || {}, bd = THEMES[chosen(r, 'board')] || {};
-    R.setTheme({ w: st.w, b: st.b, light: bd.light, dark: bd.dark, flat: Object.assign({}, st.flat || {}, bd.flat || {}) });
+    const st = THEMES[chosen(r, 'stone')] || {}, bd = THEMES[chosen(r, 'board')] || {}, rn = THEMES[chosen(r, 'rune')] || {};
+    R.setTheme({ w: st.w, b: st.b, light: bd.light, dark: bd.dark, runes: rn.runes, flat: Object.assign({}, st.flat || {}, bd.flat || {}) });
   }
   function swatch(it) {
     if (it.kind === 'ember') return '<i class="ember-ico" aria-hidden="true"></i>';
+    if (it.kind === 'rune') { const ru = (THEMES[it.id] || {}).runes || {}; return `<span class="sw-rune" style="background:${ru.w};box-shadow:0 0 8px ${ru.w}"></span><span class="sw-rune" style="background:${ru.b};box-shadow:0 0 8px ${ru.b}"></span>`; }
     const t = (THEMES[it.id] || {}).flat || {};
     if (it.kind === 'stone') return `<span class="sw-stone" style="background:${t.w || '#E8E2D4'};border-color:${t.wl || '#2B2A2F'}"></span><span class="sw-stone" style="background:${t.b || '#24232A'};border-color:${t.bl || '#D8D2C4'}"></span>`;
     const l = (t.light || ['#B9B3A5'])[0], d = (t.dark || ['#5E5A55'])[0];
@@ -2651,7 +2693,8 @@
     const r = rewards(), online = rwOnline();
     $('shopNote').textContent = `You have ✦ ${r.runes.toLocaleString()} runes. Looks only: every style plays exactly the same, and only you see yours.`
       + (online ? '' : ' Pick a name to buy styles (they are saved with your name).');
-    for (const kind of ['ember', 'stone', 'board']) {
+    for (const kind of ['ember', 'stone', 'board', 'rune']) {
+      if (!$('shop-' + kind)) continue;
       $('shop-' + kind).innerHTML = SHOP.filter((x) => x.kind === kind).map((it) => {
         let btn;
         if (it.kind === 'ember') btn = r.shields >= SHIELD_MAX ? '<button class="btn" disabled>Embers full</button>' : `<button class="btn" data-buy="${it.id}"${r.runes < it.price ? ' disabled' : ''}>Bank · ${it.price} ✦</button>`;
@@ -2873,7 +2916,10 @@
     const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
     return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
   };
-  const friendErr = (r) => (r.transient ? "Couldn't reach the server. Check your connection and try again." : r.error.charAt(0).toUpperCase() + r.error.slice(1) + '.');
+  const friendErr = (r) => (r.transient ? "Couldn't reach the server. Check your connection and try again."
+    : /name is taken/i.test(r.error) ? NAME_TAKEN
+    : /belongs to another browser|not yours/i.test(r.error) ? NEW_DEVICE
+    : r.error.charAt(0).toUpperCase() + r.error.slice(1) + '.');
 
   async function needName(from) {
     if (profile.handle) return true;

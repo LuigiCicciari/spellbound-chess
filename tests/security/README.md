@@ -18,4 +18,4 @@ Run (needs the local Postgres used by the test suites; DB = a copy with the curr
     DB=<local db> node --experimental-strip-types run_edge_function.mjs submit-game <body.json>
     DB=<local db> node --experimental-strip-types run_edge_function.mjs puzzle <start.json|finish.json>
 
-Mitigations are planned for v1.5.9, chosen against these tests.
+Mitigations shipped in v1.5.10 (game tickets, time and plausibility rules, a daily gain cap, an unranked floor for too-quick puzzle solves): `mitigations_v1510.py` reruns both attacks plus the new rules against the real Edge Function code (13/13), and `browser_v1510.py` (with `fnserver_v1510.mjs`) checks the game end to end (9/9).

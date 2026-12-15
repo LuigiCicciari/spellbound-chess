@@ -187,7 +187,10 @@
     };
     if (live()) {
       try {
-        const rows = await rest(`games?select=player_id,handle,result&level=eq.${L}&order=created_at.desc&limit=5000`);
+        // v1.5.10: only games that counted (an older database without the column falls back to every game)
+        let rows;
+        try { rows = await rest(`games?select=player_id,handle,result&level=eq.${L}&counted=is.true&order=created_at.desc&limit=5000`); }
+        catch (e) { rows = await rest(`games?select=player_id,handle,result&level=eq.${L}&order=created_at.desc&limit=5000`); }
         let hidden = new Set();
         try { hidden = new Set((await rest('players?select=player_id&hidden=is.true')).map((p) => p.player_id)); } catch (e) { /* older database */ }
         const names = new Map();
@@ -214,7 +217,7 @@
         p_player_id: record.player_id, p_secret: secret, p_handle: record.handle, p_level: record.level,
         p_player_color: record.player_color, p_result: record.result, p_termination: record.termination,
         p_ply_count: record.ply_count, p_pgn: record.pgn, p_start_rating: record.start_rating,
-        p_clock: record.clock, p_app_version: record.app_version,
+        p_clock: record.clock, p_app_version: record.app_version, p_ticket: record.ticket || null,
       });
       // v1.0: games go through the submit-game Edge Function, which replays the moves before the database rates
       // the game. v1.1.7: no way around it any more. If the function answers 404 (missing or mid-redeploy), the game
@@ -223,13 +226,24 @@
       const r = await callFunction('submit-game', body);
       if (r === NOT_DEPLOYED) return { mode: 'live', error: 'the save service is unavailable right now', transient: true };
       mode = 'live';
-      return { mode, before: r && r.rating_before, after: r && r.rating_after };
+      return { mode, before: r && r.rating_before, after: r && r.rating_after,
+               counted: !(r && r.counted === false), reason: (r && r.reason) || null };
     } catch (e) {
       // a refused save (wrong secret, rate limit, bad game) stays refused; a server error or network failure is
       // reported as transient so the game is kept and sent again (the server ignores a game it already has)
       if (e.status && e.status < 500) return { mode: 'live', error: e.message };
       return { mode: 'live', error: e.message || 'network error', transient: true };
     }
+  }
+
+  /* v1.5.10: a rated game asks the server for a ticket when it starts; a saved game changes the rating only with its
+     ticket (no ticket: offline at the start, or an older page). Never throws: no ticket just means "not counted". */
+  async function gameTicket(playerId, secret, level, color) {
+    if (!live()) return null;
+    try {
+      const r = await callFunction('submit-game', JSON.stringify({ action: 'start', p_player_id: playerId, p_secret: secret || null, p_level: level, p_color: color }));
+      return r && r !== NOT_DEPLOYED && typeof r.ticket === 'string' ? r.ticket : null;
+    } catch (e) { return null; }
   }
 
   async function rename(playerId, secret, handle) {
@@ -351,7 +365,7 @@
     catch (e) { return { error: root.category ? root.category(e) : 'unknown', status: e.status || 0 }; }
   }
 
-  const api = { accountCall, deviceCall, verify, compute, preview, board, levelBoard, save, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
+  const api = { accountCall, deviceCall, verify, compute, preview, board, levelBoard, save, gameTicket, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SBLadder = api;
 })(typeof window !== 'undefined' ? window : this);

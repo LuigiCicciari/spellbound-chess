@@ -404,6 +404,7 @@
       const f = (t && t.flat) || {};
       svg.style.setProperty('--pc-w', f.w || ''); svg.style.setProperty('--pc-wl', f.wl || '');
       svg.style.setProperty('--pc-b', f.b || ''); svg.style.setProperty('--pc-bl', f.bl || '');
+      svg.style.setProperty('--rune-w', (t && t.runes && t.runes.w) || ''); svg.style.setProperty('--rune-b', (t && t.runes && t.runes.b) || '');   // v1.5.10
       const paint = (id, c) => { const p = defs.querySelector('#' + id); if (!p) return;
         p.querySelector('rect').setAttribute('fill', c[0]); p.querySelector('path').setAttribute('stroke', c[1]);
         const dots = p.querySelectorAll('circle'); dots[0].setAttribute('fill', c[2]); dots[1].setAttribute('fill', c[3]); };
