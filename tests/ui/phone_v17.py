@@ -76,6 +76,17 @@ async def main():
         check('3a mid-match: New game minimized, Undo/Hint/Danger under the board, Draw/Resign in More, New game also in More', mid == [True, True, True, False], mid)
         await pg.screenshot(path='/tmp/v17/iphone_playing.png')
 
+        # 3a turn status: your move / their move, also on the Play tab while a sheet is open, and a pulse on return
+        tt = await pg.evaluate("[document.querySelector('.statusline').dataset.turn, document.querySelector('#phTabs [data-tab=play]').dataset.turn]")
+        await typed(pg, 'Nf3'); await pg.wait_for_function("document.querySelector('.statusline').dataset.turn === 'them'", timeout=4000)
+        await pg.click('#phTabs [data-tab=progress]'); await pg.wait_for_timeout(300)
+        them_tab = await pg.evaluate("document.querySelector('#phTabs [data-tab=play]').dataset.turn")
+        await wait_player(pg); await pg.wait_for_timeout(400)
+        you_tab = await pg.evaluate("[document.querySelector('#phTabs [data-tab=play]').dataset.turn, getComputedStyle(document.querySelector('#phTabs [data-tab=play]'), '::after').display]")
+        await pg.click('#phTabs [data-tab=play]'); await pg.wait_for_timeout(150)
+        pulsed = await pg.evaluate("document.querySelector('.statusline').classList.contains('ph-pulse')")
+        check('3a turn status: your move and thinking are marked, the Play tab shows it under a sheet, the status pulses on return', tt == ['you', 'you'] and them_tab == 'them' and you_tab == ['you', 'block'] and pulsed, (tt, them_tab, you_tab, pulsed))
+
         # 3b New game from the sheet mid-match: after confirming, the new game starts (no stray result card)
         await pg.click('#phMoreBtn'); await pg.wait_for_timeout(300); await pg.click('#phNewFromMore'); await pg.wait_for_timeout(400)
         await pg.click('#ph-new [data-level="2"]'); await pg.click('#phStart'); await pg.wait_for_timeout(800)
@@ -141,9 +152,15 @@ async def main():
         await pg.evaluate("window.__spellbound.loadFen('r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1', 'w', 20)"); await pg.wait_for_timeout(800)
         await typed(pg, 'Qxf7#'); await pg.wait_for_timeout(5500)
         await pg.screenshot(path='/tmp/v17/iphone_result.png')
+        rc = await pg.evaluate("""(() => { const m = document.querySelector('#phResultActions .ph-ra-main'); const first = m.firstElementChild;
+            return { quiet: document.getElementById('resultDelta').classList.contains('ph-quiet'), primary: first.id, primaryText: first.textContent, primaryIsPrimary: first.classList.contains('primary'),
+                     second: m.children[1] ? m.children[1].id : null, report: !document.getElementById('reportBtn').hidden && !!document.getElementById('reportBtn').closest('.ph-ra-more'),
+                     turn: document.querySelector('.statusline').dataset.turn }; })()""")
+        check('6a result card: "Not rated" is a quiet note; Next level is the main action, Play again second; Battle report one tap away', rc['quiet'] and rc['primary'] == 'nextStepBtn' and rc['primaryIsPrimary'] and rc['primaryText'].startswith('Next: Level') and rc['second'] == 'againBtn' and rc['report'], rc)
+        check('6c game over shows as over in the status', rc['turn'] == 'over', rc)
         await pg.evaluate("document.getElementById('resultOverlay').hidden = true"); await pg.wait_for_timeout(500)
         res = await pg.evaluate("[document.getElementById('phMainBtn').textContent, document.getElementById('phMainBtn2').hidden ? '' : document.getElementById('phMainBtn2').textContent]")
-        check('6 after a win: Next level is the main button, Play again beside it', res[0].startswith('Play Level') and res[1] == 'Play again', res)
+        check('6 after a win: Next level is the main button, Play again beside it', res[0].startswith('Next: Level') and res[1] == 'Play again', res)
         await pg.screenshot(path='/tmp/v17/iphone_after.png')
         check('6b no page errors on iPhone', not pg.errs, pg.errs[:3])
         await c.close()
@@ -189,6 +206,23 @@ async def main():
         mv = await state(pg)
         check('10 one-finger taps still move pieces in the phone layout', mv['moves'] >= 1, mv)
         await c.close()
+
+        # 13 short screens: iPhone SE and a small Android phone, portrait and landscape
+        for dev, land in (('iPhone SE', False), ('iPhone SE', True), ('Moto G4', False), ('Moto G4', True)):
+            c = await ctx_for(b, p.devices[dev], landscape=land); pg = await page(c, 'http://localhost:8765/index.html?phone=1')
+            await typed(pg, 'e4'); await wait_player(pg)
+            lay = await pg.evaluate("""(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const b = r('.board-wrap'), bar = r('#phBar'), t = r('#phTabs'), st = r('.statusline');
+                return { h: innerHeight, w: innerWidth, sw: document.documentElement.scrollWidth, boardH: Math.round(b.height), boardW: Math.round(b.width), barBottom: Math.round(bar.bottom), statusTop: Math.round(st.top), tabsTop: Math.round(t.top) }; })()""")
+            await pg.screenshot(path=f'/tmp/v17/short_{dev.replace(" ", "_")}_{"land" if land else "port"}.png')
+            await pg.click('#phMoreBtn'); await pg.wait_for_timeout(300); await pg.click('#phNewFromMore'); await pg.wait_for_timeout(500)
+            await pg.locator('#phStart').scroll_into_view_if_needed()
+            st = await pg.evaluate("(() => { const s = document.getElementById('phStart').getBoundingClientRect(), t = document.getElementById('phTabs').getBoundingClientRect(); return s.bottom <= t.top + 1 && s.top >= 0; })()")
+            await pg.screenshot(path=f'/tmp/v17/short_{dev.replace(" ", "_")}_{"land" if land else "port"}_new.png')
+            ok = lay['sw'] <= lay['w'] and lay['barBottom'] <= lay['tabsTop'] + 1 and lay['statusTop'] >= 0 and st and (lay['boardH'] >= (0.38 * lay['h'] if not land else 0.9 * lay['h']))
+            name = f"{dev} {'landscape' if land else 'portrait'}"
+            check(f'13 {name}: board, status and play bar fit above the tabs; New game Start reachable', ok, (lay, st))
+            check(f'13b {name}: no page errors', not pg.errs, pg.errs[:3])
+            await c.close()
 
         # 12 a first visit: the compact welcome card fits under the board, the board keeps its size when Play is tapped
         for land in (False, True):

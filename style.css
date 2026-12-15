@@ -768,3 +768,53 @@ html.phone-ui .welcome-card .wc-links { margin-top: 4px; }
   html.phone-ui .welcome-card.below { overflow: visible; }
 }
 @media (orientation: portrait) { html.phone-ui .welcome-card.below { margin-top: 2px; max-height: 148px; } html.phone-ui .welcome-card .wc-title { line-height: 1.2; } }
+
+/* ---------- v1.7.4 phone layout: readability and touch targets in the sheets (smallest text 12-13 px, taps 44 px) ---------- */
+html.phone-ui .ph-seg button { font-size: 12.5px; }
+html.phone-ui .ph-label { font-size: 13px; }
+html.phone-ui .ph-level-info, html.phone-ui .ph-level-info .small { font-size: 14px; }
+html.phone-ui .ph-tabs button { font-size: 12px; }
+html.phone-ui .today-row span { font-size: 12px; letter-spacing: .05em; }
+html.phone-ui .today-row b { font-size: 20px; }
+html.phone-ui .today-mid { margin-top: 6px; }
+html.phone-ui .today-mid .btn { min-height: 44px; font-size: 14px; padding: 0 14px; }
+html.phone-ui #twQuests { min-height: 44px; font-size: 14px; display: inline-flex; align-items: center; }
+html.phone-ui .next-goal { font-size: 14px; }
+html.phone-ui .next-goal .ng-go, html.phone-ui .next-goal button, html.phone-ui .next-goal a { min-height: 40px; display: inline-flex; align-items: center; font-size: 14px; }
+html.phone-ui #twHelp, html.phone-ui .rating-card .pencil { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; font-size: 17px; }
+html.phone-ui .rating-card .sub, html.phone-ui .rating-card .record { font-size: 13px; }
+html.phone-ui #ph-leaders .card.ladder > .card-head > :first-child { display: none; }   /* the sheet title already says Leaderboard */
+html.phone-ui #ph-leaders .ladder .tabs { gap: 4px; flex-wrap: nowrap; overflow-x: auto; }
+html.phone-ui #ph-leaders .ladder .tabs .tab { min-height: 44px; padding: 0 10px; font-size: 13px; letter-spacing: .04em; line-height: 1; }
+html.phone-ui #ph-leaders .ladder table { font-size: 14px; }
+html.phone-ui #ph-leaders .chip.live, html.phone-ui .provisional-line { font-size: 13px; }
+
+/* ---------- v1.7.4 phone result card ---------- */
+html.phone-ui .dialog.result .next-step { display: none; }        /* its button moved into the actions; the label says it */
+html.phone-ui .result-delta.ph-quiet { font: 500 14px var(--sans); color: var(--text-2); margin: 2px 0 6px; }
+html.phone-ui .ph-result-actions { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 4px; }
+html.phone-ui .ph-ra-main { display: flex; gap: 8px; }
+html.phone-ui .ph-ra-main .btn { flex: 1; min-height: 48px; font-size: 16px; border-radius: 12px; }
+html.phone-ui .ph-ra-main .btn.primary { flex: 1.6; }
+html.phone-ui .ph-ra-more { display: flex; gap: 8px; justify-content: center; }
+html.phone-ui .ph-ra-more .btn { min-height: 44px; font-size: 14px; background: none; border-color: var(--line); color: var(--text); flex: 1; }
+html.phone-ui .ph-ra-more[hidden], html.phone-ui .ph-ra-more .btn[hidden], html.phone-ui .ph-ra-main .btn[hidden] { display: none; }
+html.phone-ui .dialog.result .dialog-buttons { margin-top: 0; }
+html.phone-ui .dialog.result .dialog-buttons:not(:has(> :not([hidden]):not(.as-status))) { justify-content: center; }
+
+/* ---------- v1.7.4 turn status: a coloured marker and bolder text, the same in every state ---------- */
+html.phone-ui .statusline { border-left: 4px solid transparent; transition: border-color .2s, background-color .2s; }
+html.phone-ui .statusline[data-turn="you"] { border-left-color: var(--rune-w); background: rgba(127,184,216,.08); }
+html.phone-ui .statusline[data-turn="them"] { border-left-color: var(--alert); background: rgba(242,142,43,.07); }
+html.phone-ui .statusline[data-turn="over"] { border-left-color: #E8C66A; background: rgba(232,198,106,.08); }
+html.phone-ui .statusline #status { font-size: 15px; font-weight: 600; }
+html.phone-ui .statusline[data-turn="them"] #status { font-weight: 500; }
+html.phone-ui .statusline[data-turn="them"] .status-left::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--alert); margin-left: 8px; flex: none; animation: ph-think 1s ease-in-out infinite; }
+@keyframes ph-think { 50% { opacity: .25; } }
+html.phone-ui .statusline.ph-pulse { animation: ph-pulse .9s ease-out 1; }
+@keyframes ph-pulse { 0% { box-shadow: inset 0 0 0 999px rgba(127,184,216,.22); } 100% { box-shadow: inset 0 0 0 999px rgba(127,184,216,0); } }
+@media (prefers-reduced-motion: reduce) { html.phone-ui .statusline.ph-pulse, html.phone-ui .statusline[data-turn="them"] .status-left::after { animation: none; } }
+/* with a sheet open, the Play tab still says whose move it is */
+html.phone-ui .ph-tabs [data-tab=play]::after { content: ''; position: absolute; top: 6px; left: calc(50% + 8px); width: 8px; height: 8px; border-radius: 50%; display: none; }
+html.phone-ui body.ph-sheet-open .ph-tabs [data-tab=play][data-turn="you"]::after { display: block; background: var(--rune-w); }
+html.phone-ui body.ph-sheet-open .ph-tabs [data-tab=play][data-turn="them"]::after { display: block; background: var(--alert); animation: ph-think 1s ease-in-out infinite; }
