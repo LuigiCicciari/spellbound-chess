@@ -224,6 +224,29 @@ async def main():
             check(f'13b {name}: no page errors', not pg.errs, pg.errs[:3])
             await c.close()
 
+        # 14 sideways result card: opens at the top with the outcome on the left and the actions on the right
+        for dev in ('iPhone 13', 'iPhone SE'):
+            c = await ctx_for(b, p.devices[dev], landscape=True); pg = await page(c, 'http://localhost:8765/index.html?phone=1')
+            await pg.evaluate("window.__spellbound.loadFen('r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1', 'w', 20)"); await pg.wait_for_timeout(800)
+            await typed(pg, 'Qxf7#'); await pg.wait_for_function("!document.getElementById('resultOverlay').hidden", timeout=15000); await pg.wait_for_timeout(2000)
+            r = await pg.evaluate("""(() => { const d = document.querySelector('#resultOverlay .dialog'), t = document.getElementById('resultTitle').getBoundingClientRect(), n = document.getElementById('nextStepBtn').getBoundingClientRect(), dr = d.getBoundingClientRect();
+                return { top: d.scrollTop, titleIn: t.top >= dr.top && t.bottom <= dr.bottom, nextIn: n.top >= dr.top && n.bottom <= dr.bottom, side: n.left > t.right - 10 }; })()""")
+            check(f'14 {dev} sideways result card: Victory and Next level both visible without scrolling, side by side', r['top'] == 0 and r['titleIn'] and r['nextIn'] and r['side'], r)
+            await c.close()
+
+        # 15 a new game's "armies rise" intro keeps New game small
+        c = await ctx_for(b, p.devices['iPhone 13']); pg = await page(c, 'http://localhost:8765/index.html?phone=1')
+        await typed(pg, 'e4'); await wait_player(pg)
+        await pg.click('#phMoreBtn'); await pg.wait_for_timeout(400); await pg.click('#phNewFromMore'); await pg.wait_for_timeout(600)
+        await pg.click('#phStart'); await pg.wait_for_timeout(300)
+        if await pg.is_visible('#confirmYes'): await pg.click('#confirmYes')
+        seen = []
+        for i in range(8):
+            seen.append(await pg.evaluate("[window.SBState().phase, document.getElementById('phMainBtn').classList.contains('ph-min')]")); await pg.wait_for_timeout(250)
+        intro = [m for ph, m in seen if ph == 'intro']
+        check('15 during the new game intro, New game stays small', intro and all(intro), seen)
+        await c.close()
+
         # 12 a first visit: the compact welcome card fits under the board, the board keeps its size when Play is tapped
         for land in (False, True):
             c = await ctx_for(b, iph, landscape=land)
