@@ -159,6 +159,10 @@ A retried save that already landed is answered from the reward ledger before any
 
 `health_watch()` runs hourly (pg_cron job `spellbound-health-watch`). When the database passes `alert_db_mb` (300 MB, of the Free plan's 500 MB) or the last 24 hours bring more than `alert_new_players_day` new players (300), `alert_syncs_day` reward saves (20,000) or `alert_feedback_day` feedback messages (200), it leaves one note a day per measure in the feedback inbox (where_from `maintenance`). If the note isn't explained by real players: look at the newest rows in `players`, hide spam names with `hidden`, and lower the matching limit. Run `select public.health_watch();` in the SQL editor to see the current numbers.
 
+## The polished look (v1.6)
+
+Since v1.6 everyone gets the polished look by default: the sky and round floor, the camera you can turn, capture close-ups (Close-ups: Off turns them off), the victory moment, the welcome card for new visitors, the result card with the runes you earned, and no empty rating or Moves boxes before your first game. Add `?polish=0` to the address to switch it off on that device (remembered), and `?polish=1` to switch it back on.
+
 ## Fair play rules (v1.5.10)
 
 A browser game can't be made cheat-proof: the player's own device plays the game, and anyone can send the server a made-up game or ask a chess engine for the puzzle answer. So the server makes cheating slow and limits what it can win. Every game is still saved; one that breaks a rule is saved as "not counted" (no rating change, not on the boards), and the game says why.
