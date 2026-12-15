@@ -171,14 +171,14 @@
     setTimeout(() => { const c = sh.querySelector('.ph-close'); if (c) c.focus({ preventScroll: true }); }, 30);
   }
   function hide(id) { const sh = sheets[id]; sh.classList.remove('open'); sh.setAttribute('aria-hidden', 'true'); sh.setAttribute('inert', ''); }
-  function closeSheet() {
+  let closeSheet = function () {
     if (!open) return;
     hide(open); open = null;
     scrim.classList.remove('on'); setTimeout(() => { if (!open) scrim.hidden = true; }, 220);
     document.body.classList.remove('ph-sheet-open');
     markTabs();
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
-  }
+  };
   scrim.onclick = () => closeSheet();
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) closeSheet(); });
   function markTabs() { tabs.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === (open === 'progress' || open === 'leaders' ? open : 'play'); b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); }
@@ -217,7 +217,7 @@
     else if (s.over && !s.resultOpen) {
       key = 'after:' + s.nextStep + '|' + s.again;
       if (s.friend) { t1 = s.again || 'Rematch'; mainAct = () => $('againBtn').click(); t2 = ''; }
-      else if (/^Play Level/.test(s.nextStep)) { t1 = s.nextStep; mainAct = () => $('nextStepBtn').click(); t2 = 'Play again'; mainAct2 = () => $('againBtn').click(); }
+      else if (/^(Play|Next:) Level/.test(s.nextStep)) { t1 = s.nextStep.replace(/^Play Level/, 'Next: Level'); mainAct = () => $('nextStepBtn').click(); t2 = 'Play again'; mainAct2 = () => $('againBtn').click(); }
       else { t1 = 'Play again'; mainAct = () => $('againBtn').click(); t2 = 'New game…'; mainAct2 = () => openSheet('new'); }
     } else { key = 'idle'; t1 = 'New game'; mainAct = () => openSheet('new'); }
     if (key !== last) {
@@ -237,6 +237,56 @@
   ['resultOverlay', 'puzzleOverlay', 'friendOverlay', 'nameOverlay', 'shopOverlay', 'helpOverlay'].forEach((id) => {
     const o = $(id); if (!o) return;
     new MutationObserver(() => { if (!o.hidden && open) closeSheet(); }).observe(o, { attributes: true, attributeFilter: ['hidden'] });
+  });
+  /* ---------- v1.7.4 result card: the outcome and rewards first; one main action, one second, the rest small ---------- */
+  const rDialog = $('resultOverlay').querySelector('.dialog');
+  const rActions = el('div', { class: 'ph-result-actions', id: 'phResultActions' });
+  const rMain = el('div', { class: 'ph-ra-main' }), rMore = el('div', { class: 'ph-ra-more' });
+  rActions.append(rMain, rMore);
+  rDialog.querySelector('.dialog-buttons').before(rActions);
+  rMore.append($('reportBtn'), $('replayBtn'));
+  function arrangeResult() {
+    const next = $('nextStepBtn'), again = $('againBtn');
+    const up = !$('nextStep').hidden && /^Play Level/.test(next.textContent);
+    const order = up ? [next, again] : !$('nextStep').hidden ? [again, next] : [again];
+    rMain.replaceChildren(...order.filter((b) => !b.hidden || b === next));
+    [next, again].forEach((b) => b.classList.remove('primary'));
+    order[0].classList.add('primary');
+    if (up) next.textContent = next.textContent.replace(/^Play Level (\d)$/, (m, n) => `Next: Level ${n}`);
+    // "Not rated" / "Friend game · not rated" is a note, not a headline
+    const d = $('resultDelta'); d.classList.toggle('ph-quiet', /not rated|unrated/i.test(d.textContent));
+    rMore.hidden = $('reportBtn').hidden && $('replayBtn').hidden;
+  }
+  new MutationObserver(() => { if (!$('resultOverlay').hidden) arrangeResult(); }).observe($('resultOverlay'), { attributes: true, attributeFilter: ['hidden'] });
+
+  /* ---------- v1.7.4 turn status: whose move it is, always obvious, also from a sheet ---------- */
+  const statusline = document.querySelector('.statusline');
+  function turnOf(s) {
+    if (s.over) return 'over';
+    if (s.puzzle) return s.phase === 'player' ? 'you' : 'them';
+    if (s.watching || s.review || s.welcome) return 'none';
+    if (s.phase === 'player') return 'you';
+    if (s.phase === 'engine' || s.phase === 'animating') return 'them';
+    return 'none';
+  }
+  let lastTurn = '';
+  function syncTurn() {
+    const t = turnOf(S());
+    if (t === lastTurn) return;
+    lastTurn = t; statusline.dataset.turn = t;
+    const play = tabs.querySelector('[data-tab=play]');
+    play.dataset.turn = t;
+    play.setAttribute('aria-label', t === 'you' ? 'Play, your move' : t === 'them' ? 'Play, waiting for the other side' : t === 'over' ? 'Play, game over' : 'Play');
+  }
+  setInterval(syncTurn, 200); syncTurn();
+  // coming back to the board from a sheet or another tab: the status line pulses once so you see whose move it is
+  const pulse = () => { statusline.classList.remove('ph-pulse'); void statusline.offsetWidth; statusline.classList.add('ph-pulse'); };
+  const _close = closeSheet;
+  closeSheet = function () { const was = open; _close(); if (was) pulse(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pulse(); });
+  ['friendOverlay', 'puzzleOverlay', 'shopOverlay', 'helpOverlay', 'nameOverlay'].forEach((id) => {
+    const o = $(id); if (!o) return;
+    new MutationObserver(() => { if (o.hidden) pulse(); }).observe(o, { attributes: true, attributeFilter: ['hidden'] });
   });
   document.body.classList.add('ph-ready');
 })();
