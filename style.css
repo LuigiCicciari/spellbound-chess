@@ -608,3 +608,134 @@ html.polish .rating-card.no-games .rating-row, html.polish .rating-card.no-games
 html.polish .rating-card.no-games .label { display: none; }
 html.polish .card.moves.no-moves { display: none; }
 html.polish .empty.quiet { padding: 8px 0; font-size: 13px; color: var(--text-2); }
+
+/* ======================= v1.7 phone layout (html.phone-ui, from ?phone=1 on a touch phone; phone.js) =======================
+   Board first, the play bar under it, a tab bar at the bottom, sheets that slide over the live board. Safe areas
+   (notch, home bar) are respected. Nothing here applies on desktops, tablets or inside Tableau. */
+html.phone-ui { --ph-tabs: calc(58px + env(safe-area-inset-bottom)); --ph-top: 48px; --ph-under: 168px; }
+html.phone-ui body { overflow: hidden; height: 100vh; height: 100dvh; }
+html.phone-ui .app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; max-width: none; padding: 0 0 var(--ph-tabs);
+  padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); box-sizing: border-box; overflow: hidden; }
+html.phone-ui .top { height: var(--ph-top); min-height: 0; padding: 0 6px 0 12px; padding-top: env(safe-area-inset-top); box-sizing: content-box; border-bottom: 1px solid #2D2E37; }
+html.phone-ui .top h1 { font-size: 15px; letter-spacing: .08em; }
+html.phone-ui #puzzleBtn, html.phone-ui #friendBtn, html.phone-ui .side-toggle, html.phone-ui .top .btn-label { display: none; }
+html.phone-ui .top-actions .icon-btn { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+html.phone-ui .stage { display: block; padding: 0; flex: 1; min-height: 0; }
+html.phone-ui .side, html.phone-ui .foot { display: none; }
+html.phone-ui .board-col { display: flex; flex-direction: column; height: 100%; padding: 0; gap: 0; }
+html.phone-ui body.is3d .board-wrap, html.phone-ui .board-wrap { width: 100%; height: auto; flex: 1 1 auto; min-height: 260px; aspect-ratio: auto; max-width: none; border-radius: 0; }
+html.phone-ui .board { border-radius: 0; }
+html.phone-ui:not(.ph-3d) .board-wrap { flex: 0 0 auto; aspect-ratio: 1 / 1; max-height: calc(100dvh - var(--ph-top) - var(--ph-tabs) - var(--ph-under)); margin: 0 auto; }
+html.phone-ui .statusline { width: 100%; box-sizing: border-box; padding: 6px 12px 4px; min-height: 32px; }
+html.phone-ui .status-right { display: none; }
+html.phone-ui .ph-bar { display: flex; gap: 8px; padding: 4px 12px 0; }
+html.phone-ui .ph-tools { flex: 1; min-width: 0; display: flex; }
+html.phone-ui .ph-tools > .row { flex: 1; display: flex; gap: 8px; margin: 0; }
+html.phone-ui .ph-tools > .row[hidden], html.phone-ui .ph-tools > .ph-rated-tools:empty { display: none; }
+html.phone-ui .ph-tools .btn, html.phone-ui .ph-more { flex: 1; min-height: 48px; border-radius: 12px; font-size: 13px; }
+html.phone-ui .ph-more { flex: 0 0 72px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+html.phone-ui .ph-main { display: flex; gap: 8px; padding: 8px 12px 8px; min-height: 50px; box-sizing: border-box; }
+html.phone-ui .ph-main[hidden] { display: flex; visibility: hidden; }            /* keeps its room: the board never jumps */
+html.phone-ui .ph-main-btn { flex: 1; min-height: 48px; border-radius: 12px; font-size: 16px; }
+html.phone-ui .ph-main-btn.ph-min { flex: 0 0 auto; margin-left: auto; min-height: 40px; background: none; border-color: transparent; color: var(--text-2); font-size: 14px; }
+html.phone-ui .ph-main-btn2 { flex: 0 0 auto; min-height: 48px; border-radius: 12px; }
+html.phone-ui body.welcome .ph-bar, html.phone-ui body.welcome .ph-main { display: none; }
+html.phone-ui .welcome-card.below { margin: 8px 12px; }
+html.phone-ui .cam-reset { left: auto; right: 10px; transform: none; bottom: 10px; width: 44px; height: 44px; font-size: 18px; }
+html.phone-ui .ph-skip { position: absolute; top: 10px; right: 10px; z-index: 4; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid #3A3B45;
+  background: rgba(27,28,34,.78); color: var(--text); font: 600 14px var(--sans); }
+html.phone-ui .ph-skip[hidden] { display: none; }
+
+/* tab bar */
+.ph-tabs { display: none; }
+html.phone-ui .ph-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+  height: var(--ph-tabs); box-sizing: border-box; padding: 4px env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: #1F2027; border-top: 1px solid #2D2E37; }
+html.phone-ui .ph-tabs button { position: relative; background: none; border: 0; color: var(--text-2); font: 500 11px var(--sans); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 2px; min-height: 50px; }
+html.phone-ui .ph-tabs button.on { color: var(--rune-w); font-weight: 600; }
+html.phone-ui .ph-dot { position: absolute; top: 6px; left: calc(50% + 8px); width: 7px; height: 7px; border-radius: 50%; background: var(--alert); }
+html.phone-ui .ph-dot[hidden] { display: none; }
+
+/* sheets: always laid out (so they keep their scroll), slid off-screen and hidden when closed */
+.ph-sheet, .ph-scrim { display: none; }
+html.phone-ui .ph-scrim { display: block; position: fixed; left: 0; right: 0; top: 0; bottom: var(--ph-tabs); z-index: 24; background: rgba(10,10,14,0); transition: background .2s; }
+html.phone-ui .ph-scrim.on { background: rgba(10,10,14,.42); }
+html.phone-ui .ph-scrim[hidden] { display: none; }
+html.phone-ui .ph-sheet { display: flex; flex-direction: column; position: fixed; left: 0; right: 0; bottom: var(--ph-tabs); z-index: 25;
+  max-height: calc(100dvh - var(--ph-tabs) - var(--ph-top) - env(safe-area-inset-top) - 56px); box-sizing: border-box;
+  padding: 6px max(16px, env(safe-area-inset-right)) 14px max(16px, env(safe-area-inset-left));
+  background: var(--panel); border-top: 1px solid var(--line); border-radius: 20px 20px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.35);
+  transform: translateY(105%); visibility: hidden; transition: transform .24s ease, visibility 0s linear .24s; }
+html.phone-ui .ph-sheet.open { transform: none; visibility: visible; transition: transform .24s ease; }
+@media (prefers-reduced-motion: reduce) { html.phone-ui .ph-sheet, html.phone-ui .ph-sheet.open { transition: none; } }
+html.phone-ui .ph-grip { width: 40px; height: 5px; border-radius: 3px; background: #4A4B55; margin: 2px auto 4px; flex: none; }
+html.phone-ui .ph-sheet-head { display: flex; align-items: center; justify-content: space-between; flex: none; }
+html.phone-ui .ph-sheet-head h2 { margin: 0; font: 700 20px var(--serif); }
+html.phone-ui .ph-close { width: 44px; height: 44px; background: none; border: 0; color: var(--text-2); font-size: 26px; line-height: 1; }
+html.phone-ui .ph-sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 12px; padding-bottom: 4px; }
+html.phone-ui .ph-sheet-body > .card { margin: 0; }
+html.phone-ui .ph-sheet .ladder-body { max-height: none; }
+html.phone-ui .ph-more-grid { display: flex; flex-direction: column; gap: 8px; }
+html.phone-ui .ph-more-grid .row { display: flex; gap: 8px; margin: 0; }
+html.phone-ui .ph-more-grid .btn { flex: 1; min-height: 46px; }
+html.phone-ui .ph-more-grid .row:empty, html.phone-ui .ph-more-grid [hidden] { display: none; }
+html.phone-ui #ph-more .type-form { display: flex; gap: 8px; }
+html.phone-ui #ph-more .type-form input { flex: 1; min-height: 44px; font-size: 16px; }
+html.phone-ui #ph-more .type-label { display: none; }
+html.phone-ui .ph-settings { display: flex; flex-direction: column; gap: 12px; }
+html.phone-ui .ph-settings label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
+html.phone-ui .ph-settings select { min-height: 44px; min-width: 140px; font-size: 16px; }
+html.phone-ui .ph-setting-row { display: flex; align-items: center; justify-content: space-between; font-size: 15px; }
+html.phone-ui .ph-setting-row .btn { min-width: 140px; min-height: 44px; }
+
+/* New game sheet */
+html.phone-ui .ph-seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+html.phone-ui .ph-seg button { min-height: 52px; border-radius: 9px; background: none; border: 1px solid transparent; color: var(--text-2); display: flex; flex-direction: column; align-items: center; justify-content: center; font: 400 11px var(--sans); }
+html.phone-ui .ph-seg button b { font-size: 15px; font-weight: 600; }
+html.phone-ui .ph-seg button[aria-checked="true"] { background: var(--panel-2); color: var(--text); border-color: var(--rune-w); }
+html.phone-ui .ph-seg button[data-mode="rated"][aria-checked="true"] { color: #F2D27A; border-color: rgba(232,198,106,.6); }
+html.phone-ui .ph-field { display: flex; flex-direction: column; gap: 8px; }
+html.phone-ui .ph-label { font: 600 12px var(--sans); letter-spacing: .06em; color: var(--text-2); }
+html.phone-ui .ph-levels { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+html.phone-ui .ph-levels button, html.phone-ui .ph-choices button { min-height: 44px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); color: var(--text); font: 600 15px var(--sans); }
+html.phone-ui .ph-levels button[aria-checked="true"] { background: var(--good); border-color: var(--good); color: #fff; }
+html.phone-ui .ph-choices { display: grid; gap: 8px; } html.phone-ui .ph-choices.c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } html.phone-ui .ph-choices.c4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+html.phone-ui .ph-choices button { font-weight: 500; font-size: 14px; }
+html.phone-ui .ph-choices button[aria-checked="true"] { background: var(--panel-2); border-color: var(--rune-w); font-weight: 600; }
+html.phone-ui .ph-level-info { min-height: 40px; font-size: 14px; }
+html.phone-ui .ph-start { min-height: 54px; border-radius: 14px; font-size: 17px; margin-top: 4px; }
+.provisional-line { font-size: 12px; color: var(--text-2); padding: 8px 4px 2px; }
+
+/* phone held sideways: board on the left at full height; status, play bar and main button on the right; the tab bar
+   and the sheets sit in the right column too, so the board is never covered */
+@media (orientation: landscape) {
+  html.phone-ui { --ph-col: min(300px, 42vw); --ph-tabs: 56px; }
+  html.phone-ui .app { display: grid; grid-template-columns: minmax(0, 1fr) var(--ph-col); column-gap: 8px; padding-bottom: 0;
+    grid-template-rows: auto auto auto auto auto 1fr; grid-template-areas: "board top" "board puzzle" "board status" "board bar" "board main" "board ."; min-height: 0; }
+  html.phone-ui .top { grid-area: top; padding-top: 0; border-bottom: none; }
+  html.phone-ui .stage, html.phone-ui body.is3d .stage, html.phone-ui .board-col, html.phone-ui body.is3d .board-col { display: contents; }
+  html.phone-ui .board-wrap, html.phone-ui body.is3d .board-wrap { grid-area: board; height: 100dvh; min-height: 0; }
+  html.phone-ui:not(.ph-3d) .board-wrap { max-height: 100dvh; }
+  html.phone-ui .puzzle-bar { grid-area: puzzle; width: auto; }
+  html.phone-ui .statusline { grid-area: status; }
+  html.phone-ui .ph-bar { grid-area: bar; padding: 4px 0 0; }
+  html.phone-ui .ph-main, html.phone-ui .welcome-card.below { grid-area: main; padding-left: 0; padding-right: 0; margin: 4px 0; }
+  html.phone-ui .ph-tabs { left: auto; width: calc(var(--ph-col) + env(safe-area-inset-right)); padding-bottom: 0; }
+  html.phone-ui .ph-scrim { left: auto; width: calc(var(--ph-col) + 8px + env(safe-area-inset-right)); }
+  html.phone-ui .ph-sheet { left: auto; width: calc(var(--ph-col) + 8px + env(safe-area-inset-right)); top: 0; max-height: none; border-radius: 16px 0 0 16px;
+    transform: translateX(105%); }
+  html.phone-ui .ph-sheet.open { transform: none; }
+  html.phone-ui .ph-tools .btn, html.phone-ui .ph-more { min-height: 44px; }
+}
+html.phone-ui .ph-sheet-body > * { flex-shrink: 0; }   /* panels keep their height; the sheet scrolls instead of squashing them */
+html.phone-ui .top-actions .side-toggle, html.phone-ui .top-actions #puzzleBtn, html.phone-ui .top-actions #friendBtn { display: none !important; }
+html.phone-ui .top h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; min-width: 0; }
+html.phone-ui .board-col, html.phone-ui body.is3d .board-col { align-items: stretch; }
+html.phone-ui .ph-bar, html.phone-ui .ph-main { width: 100%; box-sizing: border-box; }
+/* captured pieces sit on the board's corners (top: theirs, bottom: yours), clear of the camera button */
+html.phone-ui .board-wrap .tray { position: absolute; left: 8px; right: auto; width: auto; z-index: 3; height: 26px; background: rgba(27,28,34,.55); border-radius: 8px; padding: 0 6px; }
+html.phone-ui .board-wrap #trayTop { top: 8px; bottom: auto; }
+html.phone-ui .board-wrap #trayBottom { bottom: 8px; top: auto; }
+html.phone-ui .board-wrap .tray:empty { display: none; }
+html.phone-ui .board-wrap .tray svg { width: 20px; height: 20px; }

@@ -163,6 +163,10 @@ A retried save that already landed is answered from the reward ledger before any
 
 Since v1.6 everyone gets the polished look by default: the sky and round floor, the camera you can turn, capture close-ups (Close-ups: Off turns them off), the victory moment, the welcome card for new visitors, the result card with the runes you earned, and no empty rating or Moves boxes before your first game. Add `?polish=0` to the address to switch it off on that device (remembered), and `?polish=1` to switch it back on.
 
+## Phone layout (v1.7, behind a switch)
+
+On a touch phone, `?phone=1` turns on the phone layout (remembered on that device; `?phone=0` turns it off): the board first, Undo/Hint/Danger (or Draw/Resign in a Rated or friend game) and More under it, a contextual main button (New game when idle, small during a match, the next level or Play again after a result), a tab bar (Play, Puzzle, Friends, Progress, Leaders), and sheets for New game, Progress, Leaderboard, More and Settings that slide over the live board. A Skip button ends a move's animation (a capture close-up included). It never turns on on a desktop, a tablet or inside an embed such as Tableau. The code is `phone.js` and the `html.phone-ui` rules in `style.css`; tests: `tests/ui/phone_v17.py`.
+
 ## Fair play rules (v1.5.10)
 
 A browser game can't be made cheat-proof: the player's own device plays the game, and anyone can send the server a made-up game or ask a chess engine for the puzzle answer. So the server makes cheating slow and limits what it can win. Every game is still saved; one that breaks a rule is saved as "not counted" (no rating change, not on the boards), and the game says why.

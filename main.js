@@ -66,6 +66,21 @@
     window.SBPolish = localStorage.getItem('spellbound.polishFlag') !== 'false';
   } catch (e) { window.SBPolish = true; }
   if (window.SBPolish) document.documentElement.classList.add('polish');
+  /* v1.7: the phone layout (board first, a tab bar, sheets that slide over the live board), tried with ?phone=1 and
+     remembered per browser; ?phone=0 turns it off. Only on a touch phone and never inside an embed (Tableau), so
+     desktops, tablets and dashboards keep today's layout. The layout itself lives in phone.js. */
+  try {
+    if (/[?&]phone=1/.test(location.search)) localStorage.setItem('spellbound.phoneUI', 'true');
+    if (/[?&]phone=0/.test(location.search)) localStorage.removeItem('spellbound.phoneUI');
+    const inFrame = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+    const phoneSized = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 500;
+    window.SBPhone = localStorage.getItem('spellbound.phoneUI') === 'true' && phoneSized && !inFrame;
+  } catch (e) { window.SBPhone = false; }
+  if (window.SBPhone) {
+    document.documentElement.classList.add('phone-ui');
+    const vp = document.querySelector('meta[name=viewport]');
+    if (vp) vp.setAttribute('content', 'width=device-width, initial-scale=1, viewport-fit=cover');   // safe areas (notch, home bar)
+  }
   if (window.SBRender3D && webglOK() && !/[?&]flat\b/.test(location.search)) {
     try { $('board3d').hidden = false; svg.style.display = 'none'; R = window.SBRender3D.create($('board3d')); } catch (e) { R = null; window.SB3DError = 'the 3D board could not start (' + ((e && e.message) || e) + ')'; }
   }
@@ -81,6 +96,7 @@
   if (/[?&]debug3d\b/.test(location.search)) window.SBR = R;   // test hook for staging animations; nothing reads it
   $('viewBtn').hidden = !R.is3D;
   document.body.classList.toggle('is3d', !!R.is3D);
+  if (window.SBPhone) document.documentElement.classList.toggle('ph-3d', !!R.is3D);
   let watching = false;
   let friend = null;   // v1.2.0: the friend game on the board { id, code, opp, ply, status, drawOffer, … }, else null
 
@@ -1837,7 +1853,7 @@
     document.querySelector('.rating-card').classList.toggle('no-games', !!window.SBPolish && !me.games);
     if (!me.games) $('ratingSub').textContent = 'Finish a game to get your rating. You choose a starting level the first time.';
     else {
-      const rank = me.rank ? `Rank #${me.rank} of ${ladderData.totalRanked}` : `Ranked after ${window.SBLadder.PROVISIONAL} games (${me.games} so far)`;
+      const rank = me.rank ? `Rank #${me.rank} of ${ladderData.totalRanked}` : `Ranked after ${window.SBLadder.PROVISIONAL} rated games (${me.games} so far)`;
       // win streak: wins in a row at the end of your history
       let streak = 0; for (let i = me.history.length - 1; i >= 0 && me.history[i].result === 'W'; i--) streak++;
       $('ratingSub').textContent = `${rank}${me.best ? ' · Best win: Level ' + me.best : ''}${streak >= 2 ? ` · 🔥 ${streak} wins in a row` : ''}`;
@@ -1895,8 +1911,8 @@
     const list = ladderTab === 'today' ? ladderData.today : ladderData.ranked;
     if (!list.length) {
       body.innerHTML = window.SBPolish   // v1.6: one quiet line instead of an explanation
-        ? `<div class="empty quiet">${ladderTab === 'today' ? 'No games yet today.' : 'No ranked players yet.'}</div>`
-        : `<div class="empty">${ladderTab === 'today' ? 'No saved games yet today.' : `Nobody is ranked yet. Players appear after ${window.SBLadder.PROVISIONAL} saved games.`}</div>`;
+        ? `<div class="empty quiet">${ladderTab === 'today' ? 'No games yet today.' : `No ranked players yet. Players are ranked after ${window.SBLadder.PROVISIONAL} rated games.`}</div>${provisionalLine()}`
+        : `<div class="empty">${ladderTab === 'today' ? 'No saved games yet today.' : `Nobody is ranked yet. Players are ranked after ${window.SBLadder.PROVISIONAL} rated games.`}</div>${provisionalLine()}`;
       return;
     }
     const top = list.slice(0, 10);
@@ -1911,7 +1927,13 @@
     if (ladderTab === 'all' && mine && mine.rank && mine.rank > 10) {
       rows += `<tr class="gap"><td colspan="5">⋯</td></tr>` + row({ player_id: me, handle: profile.handle, rating: mine.rating, games: mine.games, best: mine.best }, mine.rank - 1);
     }
-    body.innerHTML = `<table><thead><tr><th class="num">#</th><th>Name</th><th class="num">${ladderTab === 'today' ? 'Today' : 'Rating'}</th><th class="num">Games</th><th class="num">${ladderTab === 'today' ? '' : 'Best win'}</th></tr></thead><tbody>${rows}</tbody></table>`;
+    body.innerHTML = `<table><thead><tr><th class="num">#</th><th>Name</th><th class="num">${ladderTab === 'today' ? 'Today' : 'Rating'}</th><th class="num">Games</th><th class="num">${ladderTab === 'today' ? '' : 'Best win'}</th></tr></thead><tbody>${rows}</tbody></table>${provisionalLine()}`;
+  }
+  /* v1.7: the one rule for being ranked, said the same way everywhere: a player with 1-4 rated games sees where they stand */
+  function provisionalLine() {
+    const m = ladderData && ladderData.me, P = window.SBLadder.PROVISIONAL;
+    if (ladderTab !== 'all' || !m || !(m.games > 0) || m.games >= P) return '';
+    return `<div class="provisional-line">You: ${fmt(m.rating)}? after ${m.games} rated game${m.games === 1 ? '' : 's'}. You're ranked after ${P}: ${P - m.games} to go.</div>`;
   }
   document.querySelectorAll('.tab').forEach((b) => { b.onclick = () => { document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b)); ladderTab = b.dataset.tab; renderLadder(); }; });
 
@@ -3300,6 +3322,14 @@
   }
 
   /* Test hook: start from a given position (used for automated checks; doesn't affect normal play). */
+  // v1.7: the phone layout loads after the game is set up (only with ?phone=1 on a phone; see the flag above)
+  if (window.SBPhone) { const ps = document.createElement('script'); ps.src = 'phone.js?v=' + encodeURIComponent((window.SB_CONFIG && window.SB_CONFIG.appVersion) || ''); document.body.appendChild(ps); }
+  /* v1.7: what the phone layout needs to know, read-only (phone.js asks a few times a second) */
+  window.SBState = () => ({ phase, moves: game.sanHistory.length, over: !!gameOver, result: gameOver ? gameOver.res : null,
+    mode, rated: rated(), friend: !!friend, puzzle: !!puzzle, watching, review: !!reviewState, level, welcome: welcomeOn,
+    resultOpen: !$('resultOverlay').hidden, nextStep: !$('nextStep').hidden ? $('nextStepBtn').textContent : '',
+    again: $('againBtn').hidden ? '' : $('againBtn').textContent });
+  window.SBHurry = () => { if (R && R.hurry) R.hurry(); };
   window.__spellbound = {
     setClock(ms) { if (clock) { clock.w = ms; clock.b = ms; } },
     loadFen(fen, color, pad) {

@@ -5,7 +5,13 @@ import * as THREE from './vendor/three.module.min.js?v=0.170.0'; // three.js 0.1
 const FILES = 'abcdefgh';
 const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const audio = (name, arg) => window.SBAudio && window.SBAudio.play(name, arg);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let HURRY = 0;   // v1.7: while > now, the move being shown runs to its end at once (a player skipped it)
+const pendingSleeps = new Set();   // pauses already under way end at once too
+const sleep = (ms) => new Promise((r) => {
+  if (performance.now() < HURRY) { r(); return; }
+  const o = { r, t: setTimeout(() => { pendingSleeps.delete(o); r(); }, ms) }; pendingSleeps.add(o);
+});
+const wakeSleeps = () => { for (const o of pendingSleeps) { clearTimeout(o.t); o.r(); } pendingSleeps.clear(); };
 const ease = {
   inOut: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2),
   out: (t) => 1 - Math.pow(1 - t, 3),
@@ -532,6 +538,7 @@ export function create(container) {
   let speed = 1; // 1 = Normal, 0.55 = Fast
   function tween(ms, fn, easing, idle) {
     ms *= speed;
+    if (!idle && performance.now() < HURRY) { fn((easing || ease.inOut)(1)); return Promise.resolve(); }   // skipped: jump to the end now
     if (reducedMotion()) ms = Math.min(ms, 120);
     return new Promise((res) => tasks.add({ t0: performance.now(), ms: Math.max(1, ms), fn, e: easing || ease.inOut, res, idle: !!idle }));
   }
@@ -590,7 +597,7 @@ export function create(container) {
     const dt = Math.min(0.05, clock.getDelta()), now = performance.now(), tsec = now / 1000;
     if (now < hitStopUntil) { for (const t of tasks) t.t0 += dt * 1000; } // hit-stop: everything freezes for a split second on impact
     for (const t of [...tasks]) {
-      const p = Math.min(1, (now - t.t0) / t.ms);
+      const p = now < HURRY && !t.idle ? 1 : Math.min(1, (now - t.t0) / t.ms);
       t.fn(t.e(p));
       if (p >= 1) { tasks.delete(t); t.res(); }
     }
@@ -1124,7 +1131,19 @@ export function create(container) {
   function setCinematic(b) { cinematic = !!b; if (!cinematic) camOverride = null; }
 
   /* ---------- the full move ---------- */
+  // v1.7: skip the rest of the move being shown (a capture's close-up included); the next move plays normally
+  let showing = 0;
+  function hurry() {
+    if (!showing) return false;
+    HURRY = Infinity; hitStopUntil = 0; camOverride = null;
+    for (const t of [...tasks]) if (!t.idle) { tasks.delete(t); t.fn(t.e(1)); t.res(); }   // steps under way end now too
+    wakeSleeps(); return true;
+  }
   async function animateMove(m, opts) {
+    showing++;
+    try { return await animateMoveInner(m, opts); } finally { if (--showing === 0) HURRY = 0; }
+  }
+  async function animateMoveInner(m, opts) {
     opts = opts || {};
     const obj = pieceAt.get(m.from); if (!obj) return;
     const myGen = gen, stale = () => gen !== myGen; // a new game or position wipes the board mid-animation
@@ -1366,7 +1385,7 @@ export function create(container) {
     cameraGesture: (ev) => POLISH && (cameraGestureNow(ev)), setPosition, setOrientation, setView, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging,
     lift, relax, animateMove, topple, surrender, bow, pulseCheck, checkGuard, setThinking, showArrow,
     shake(sq) { const o = pieceAt.get(sq); if (o && !reducedMotion()) return hesitate(o); },
-    flare, intro, setTurn, setAlert, thunder, groundSquareFromEvent, piecesUnderPointer, noticeThreats, setCinematic, setCloseups(b) { closeups = !!b; if (!closeups) camOverride = null; }, lastHitHeight: () => lastHitY, setSpeed(f) { speed = f; }, get orientation() { return orient; }, get view() { return view; },
+    flare, intro, setTurn, setAlert, thunder, groundSquareFromEvent, piecesUnderPointer, noticeThreats, setCinematic, hurry, isShowing: () => showing > 0, setCloseups(b) { closeups = !!b; if (!closeups) camOverride = null; }, lastHitHeight: () => lastHitY, setSpeed(f) { speed = f; }, get orientation() { return orient; }, get view() { return view; },
   };
 }
 
