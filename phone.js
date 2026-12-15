@@ -110,7 +110,24 @@
   newBody.querySelectorAll('[data-level]').forEach((b) => { b.onclick = () => { setSelect('level', b.dataset.level); renderNew(); }; });
   newBody.querySelectorAll('[data-color]').forEach((b) => { b.onclick = () => { setSelect('color', b.dataset.color); renderNew(); }; });
   newBody.querySelectorAll('[data-clock]').forEach((b) => { b.onclick = () => { setSelect('clockSel', b.dataset.clock); renderNew(); }; });
-  $('phStart').onclick = () => { closeSheet(); setTimeout(() => $('newBtn').click(), 0); };   // the game's own New game (asks before dropping a game)
+  // Start uses the game's own New game, which asks before dropping a game in progress. If you confirm, that game is
+  // recorded as a resignation (and saved, if rated) and its result card would appear; from this sheet you already chose
+  // your next game, so it starts straight away instead of waiting for another tap.
+  let startPending = 0;
+  $('phStart').onclick = () => {
+    closeSheet();
+    const s = S(), midGame = !s.over && !s.friend && !s.puzzle && !s.watching && s.moves > 1 && ['player', 'engine', 'animating', 'intro'].includes(s.phase);
+    if (midGame) startPending = Date.now();
+    setTimeout(() => $('newBtn').click(), 0);
+  };
+  new MutationObserver(() => {
+    const o = $('resultOverlay');
+    if (o.hidden || !startPending) return;
+    if (Date.now() - startPending > 15000) { startPending = 0; return; }
+    startPending = 0;
+    setTimeout(() => { if (!$('resultOverlay').hidden) $('againBtn').click(); }, 700);   // the loss is saved meanwhile (it is kept until sent)
+  }).observe($('resultOverlay'), { attributes: true, attributeFilter: ['hidden'] });
+  $('confirmNo') && $('confirmNo').addEventListener('click', () => { startPending = 0; });
   function renderNew() {
     const rated = $('modeRated').getAttribute('aria-checked') === 'true';
     newBody.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String((b.dataset.mode === 'rated') === rated)));
@@ -187,7 +204,8 @@
   let mainAct = null, mainAct2 = null, last = '';
   function sync() {
     const s = S();
-    const playing = !s.over && !s.watching && !s.review && (s.moves > 1 || s.friend) && ['player', 'engine', 'animating'].includes(s.phase);
+    // a game is under way from its first move (or while the stones make their first move when you play Black)
+    const playing = !s.over && !s.watching && !s.review && (s.moves >= 1 || s.friend || s.phase === 'engine' || s.phase === 'animating') && ['player', 'engine', 'animating'].includes(s.phase);
     // Draw and Resign: under the board in a Rated or friend game (Undo/Hint/Danger are hidden there); in More otherwise
     const ratedLike = $('casualRow').hidden;
     const home = ratedLike ? ratedTools : casualGameTools;

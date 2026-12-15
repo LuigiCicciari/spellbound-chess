@@ -76,6 +76,16 @@ async def main():
         check('3a mid-match: New game minimized, Undo/Hint/Danger under the board, Draw/Resign in More, New game also in More', mid == [True, True, True, False], mid)
         await pg.screenshot(path='/tmp/v17/iphone_playing.png')
 
+        # 3b New game from the sheet mid-match: after confirming, the new game starts (no stray result card)
+        await pg.click('#phMoreBtn'); await pg.wait_for_timeout(300); await pg.click('#phNewFromMore'); await pg.wait_for_timeout(400)
+        await pg.click('#ph-new [data-level="2"]'); await pg.click('#phStart'); await pg.wait_for_timeout(800)
+        await pg.click('#confirmYes'); await pg.wait_for_timeout(5000)
+        ng = await pg.evaluate("[document.getElementById('resultOverlay').hidden, window.SBState().over, window.SBState().moves, window.SBState().level]")
+        check('3b New game mid-match: confirm, and the new game starts at the chosen level (no result card to dismiss)', ng[0] and not ng[1] and ng[2] <= 1 and ng[3] == 2, ng)
+        await wait_player(pg)
+        await pg.evaluate("document.getElementById('level').value='1'; document.getElementById('level').dispatchEvent(new Event('change'))")
+        await typed(pg, 'e4'); await wait_player(pg); await typed(pg, 'd4'); await wait_player(pg)
+
         # 4 sheets leave the live 3D scene, camera and game alone, and keep their scroll
         before = await pg.evaluate("(() => { const c = document.querySelector('#board3d canvas'); return { same: c === window.__cv, size: [c.width, c.height], s: window.SBState() }; })()")
         for tab in ['progress', 'leaders']:
