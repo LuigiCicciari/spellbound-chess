@@ -65,6 +65,7 @@
   const leadBody = makeSheet('leaders', 'Leaderboard');
   const moreBody = makeSheet('more', 'More');
   const setBody = makeSheet('settings', 'Settings');
+  const friBody = makeSheet('friends', 'Friends');           // v1.8.1: Friends slides up like the other tabs
   document.body.append(scrim, ...Object.values(sheets));
 
   // Progress: runes, streak, embers, the next goal and the Shop (they explain the rewards), then your rating
@@ -139,6 +140,15 @@
     $('phStart').textContent = rated ? 'Start rated game' : 'Start practice game';
   }
 
+  /* ---------- v1.8.1 Friends as a sheet: the friend window's contents move in; main.js still opens and closes the window,
+     and the sheet follows it (the window itself is never shown on a phone) ---------- */
+  const fOverlay = $('friendOverlay'), fDialog = fOverlay.querySelector('.dialog.friend');
+  [...fDialog.children].forEach((ch) => { if (ch.id !== 'friendTitle' && !ch.querySelector('#friendClose')) friBody.append(ch); });
+  new MutationObserver(() => {
+    if (!fOverlay.hidden && open !== 'friends') openSheet('friends');
+    else if (fOverlay.hidden && open === 'friends') closeSheet();
+  }).observe(fOverlay, { attributes: true, attributeFilter: ['hidden'] });
+
   /* ---------- tab bar ---------- */
   const tabs = el('nav', { class: 'ph-tabs', id: 'phTabs', 'aria-label': 'Sections' });
   const TABS = [['play', 'Play'], ['puzzle', 'Puzzle'], ['friends', 'Friends'], ['progress', 'Progress'], ['leaders', 'Leaders']];
@@ -149,7 +159,7 @@
     const k = b.dataset.tab;
     if (k === 'play') closeSheet();
     else if (k === 'puzzle') { closeSheet(); $('puzzleBtn').click(); }
-    else if (k === 'friends') { closeSheet(); $('friendBtn').click(); }
+    else if (k === 'friends') { if (open !== 'friends') $('friendBtn').click(); }
     else openSheet(k);
   });
   // the puzzle and friend dots follow the header buttons' dots
@@ -170,7 +180,10 @@
     markTabs();
     setTimeout(() => { const c = sh.querySelector('.ph-close'); if (c) c.focus({ preventScroll: true }); }, 30);
   }
-  function hide(id) { const sh = sheets[id]; sh.classList.remove('open'); sh.setAttribute('aria-hidden', 'true'); sh.setAttribute('inert', ''); }
+  function hide(id) {
+    const sh = sheets[id]; sh.classList.remove('open'); sh.setAttribute('aria-hidden', 'true'); sh.setAttribute('inert', '');
+    if (id === 'friends') setTimeout(() => { if (open !== 'friends' && !$('friendOverlay').hidden) $('friendOverlay').hidden = true; }, 0);
+  }
   let closeSheet = function () {
     if (!open) return;
     hide(open); open = null;
@@ -181,7 +194,7 @@
   };
   scrim.onclick = () => closeSheet();
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) closeSheet(); });
-  function markTabs() { tabs.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === (open === 'progress' || open === 'leaders' ? open : 'play'); b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); }
+  function markTabs() { tabs.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === (open === 'progress' || open === 'leaders' || open === 'friends' ? open : 'play'); b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); }
   markTabs();
   // sheets that close themselves: a game action, a new game, a puzzle or friend dialog taking over
   ['flipBtn', 'watchBtn', 'viewBtn', 'drawBtn', 'resignBtn'].forEach((id) => $(id) && $(id).addEventListener('click', () => { if (open === 'more') closeSheet(); }));
@@ -234,7 +247,7 @@
   mainBtn2.onclick = () => mainAct2 && mainAct2();
   setInterval(sync, 200); sync();
   // a result card, puzzle or friend dialog opening on top closes any sheet first (the board underneath is untouched)
-  ['resultOverlay', 'puzzleOverlay', 'friendOverlay', 'nameOverlay', 'shopOverlay', 'helpOverlay'].forEach((id) => {
+  ['resultOverlay', 'puzzleOverlay', 'nameOverlay', 'shopOverlay', 'helpOverlay'].forEach((id) => {
     const o = $(id); if (!o) return;
     new MutationObserver(() => { if (!o.hidden && open) closeSheet(); }).observe(o, { attributes: true, attributeFilter: ['hidden'] });
   });

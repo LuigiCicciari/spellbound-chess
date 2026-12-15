@@ -171,6 +171,11 @@ New players learn about rated play in four places:
 - the Leaderboard shows **Not on the board yet? Pick a name, play Rated** to players without a name;
 - the New game sheet keeps its Casual / Rated switch.
 
+## Friends (v1.8.1)
+
+- On a phone, Friends slides up like the other tabs (the friend window's contents live in the sheet). On a desktop the "Play a friend" window is unchanged apart from the new list.
+- **Your friends**: one row per person you played in the last 30 days, with your score against them (wins, losses, draws), whose move it is, and one button: **Play** / **Open** for the game you have going, or **Challenge**, which starts a new game straight away (colours swapped, no link needed; it reuses the rematch of your last game together). The 30 days are how long the server keeps finished friend games.
+
 ## Phone layout (v1.7; on by default on phones since v1.7.6)
 
 Since v1.7.6 the phone layout is the default on touch phones. `?phone=0` switches back to the classic layout for that browser (remembered); `?phone=1` switches it on again. Desktops, tablets and embeds (Tableau) never use it.

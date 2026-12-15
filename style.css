@@ -841,3 +841,29 @@ html.phone-ui .ladder-join { font-size: 14px; }
 html.phone-ui .ladder-join .btn { min-height: 44px; font-size: 14px; }
 .welcome-card .wc-links { flex-wrap: wrap; row-gap: 6px; }
 html.phone-ui .welcome-card .wc-links { gap: 14px; }
+
+/* ---------- v1.8.1 friends: your friends with a head-to-head score and one button ---------- */
+.friend-people { display: flex; flex-direction: column; gap: 6px; }
+.fp-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.fp-row.my-turn { border-color: var(--rune-b, #F28E2B); }
+.fp-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fp-name { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.fp-score { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.fp-score b { color: var(--text); }
+.friend-foot { margin-top: 6px; }
+.friend-people-wrap[hidden] { display: none; }
+/* on a phone the friend window lives in the Friends sheet; the window itself never shows */
+html.phone-ui #friendOverlay { display: none !important; }
+html.phone-ui #ph-friends .friend-list { max-height: none; overflow: visible; }
+html.phone-ui #ph-friends .btn { min-height: 44px; }
+html.phone-ui #ph-friends .fp-row, html.phone-ui #ph-friends .fg-row { padding: 8px 10px 8px 12px; }
+html.phone-ui #ph-friends .fp-name { font-size: 15px; }
+html.phone-ui #ph-friends .small { font-size: 13px; }
+html.phone-ui #ph-friends .friend-head { font-size: 12px; }
+html.phone-ui #ph-friends .friend-colors label { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
+html.phone-ui #ph-friends textarea { width: 100%; font-size: 14px; }
+/* a question asked from a sheet (leave this game?) shows above it */
+html.phone-ui #confirmOverlay { z-index: 40; }
+.fp-score { font-size: 13px; }
+html.phone-ui #ph-friends .fp-score { font-size: 14px; }
+html.phone-ui #ph-friends .friend-new { margin-top: 4px; }
