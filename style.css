@@ -818,3 +818,17 @@ html.phone-ui .statusline.ph-pulse { animation: ph-pulse .9s ease-out 1; }
 html.phone-ui .ph-tabs [data-tab=play]::after { content: ''; position: absolute; top: 6px; left: calc(50% + 8px); width: 8px; height: 8px; border-radius: 50%; display: none; }
 html.phone-ui body.ph-sheet-open .ph-tabs [data-tab=play][data-turn="you"]::after { display: block; background: var(--rune-w); }
 html.phone-ui body.ph-sheet-open .ph-tabs [data-tab=play][data-turn="them"]::after { display: block; background: var(--alert); animation: ph-think 1s ease-in-out infinite; }
+
+/* ---------- v1.7.4 phone result card: quieter "Pick a name"; sideways, the outcome on the left and the actions on the right ---------- */
+html.phone-ui .dialog.result #joinBtn { background: none; border: 1px solid var(--line); color: var(--rune-w); min-height: 40px; font-size: 14px; font-weight: 500; }
+@media (orientation: landscape) {
+  html.phone-ui #resultOverlay { z-index: 31; }                                       /* above the tab column, like any dialog */
+  html.phone-ui .dialog.result { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 18px; align-items: start; align-content: start; width: min(780px, calc(100vw - 24px)); max-width: none; }
+  html.phone-ui .dialog.result > * { grid-column: 1; min-width: 0; }
+  html.phone-ui .dialog.result > .ph-result-side { grid-column: 2; grid-row: 1 / span 12; align-self: center; }
+  html.phone-ui .dialog.result .ph-result-actions { margin-top: 0; }
+  html.phone-ui .dialog.result .result-title { font-size: 28px; }
+  html.phone-ui .dialog.result[data-res="W"] .result-title::before { font-size: 22px; margin-bottom: 0; }
+  html.phone-ui .dialog.result .result-delta { margin: 4px 0; }
+  html.phone-ui .dialog.result .reward-line { margin-top: 4px; }
+}

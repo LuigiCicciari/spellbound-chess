@@ -173,6 +173,11 @@ On a touch phone, `?phone=1` turns on the phone layout (remembered on that devic
 - Readability: sheet text is at least 12 px, and buttons are at least 44 px tall.
 - Turn status: the status line has a colour marker (blue = your move, pulsing orange = the other side is thinking, gold = game over). While a sheet is open, a dot on the Play tab shows the same. Coming back from a sheet, the Puzzle or Friends window, or another app, the status line flashes once.
 
+**v1.7.5 fixes (from the video check)**
+- Sideways, the result card shows the outcome on the left and the actions on the right, and opens at the top (it used to open scrolled down, hiding "Victory").
+- "Pick a name" on the result card is a quieter outline button.
+- New game stays small during a new game's "armies rise" intro, and the status reacts at once instead of on the next 200 ms tick.
+
 ## Fair play rules (v1.5.10)
 
 A browser game can't be made cheat-proof: the player's own device plays the game, and anyone can send the server a made-up game or ask a chess engine for the puzzle answer. So the server makes cheating slow and limits what it can win. Every game is still saved; one that breaks a rule is saved as "not counted" (no rating change, not on the boards), and the game says why.

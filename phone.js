@@ -205,7 +205,7 @@
   function sync() {
     const s = S();
     // a game is under way from its first move (or while the stones make their first move when you play Black)
-    const playing = !s.over && !s.watching && !s.review && (s.moves >= 1 || s.friend || s.phase === 'engine' || s.phase === 'animating') && ['player', 'engine', 'animating'].includes(s.phase);
+    const playing = !s.over && !s.watching && !s.review && (s.moves >= 1 || s.friend || s.phase === 'engine' || s.phase === 'animating' || (s.phase === 'intro' && !s.welcome)) && ['player', 'engine', 'animating', 'intro'].includes(s.phase);   // v1.7.4: a new game's "armies rise" counts as playing
     // Draw and Resign: under the board in a Rated or friend game (Undo/Hint/Danger are hidden there); in More otherwise
     const ratedLike = $('casualRow').hidden;
     const home = ratedLike ? ratedTools : casualGameTools;
@@ -243,7 +243,9 @@
   const rActions = el('div', { class: 'ph-result-actions', id: 'phResultActions' });
   const rMain = el('div', { class: 'ph-ra-main' }), rMore = el('div', { class: 'ph-ra-more' });
   rActions.append(rMain, rMore);
-  rDialog.querySelector('.dialog-buttons').before(rActions);
+  const rSide = el('div', { class: 'ph-result-side' });           // the actions as one block (a column of its own when sideways)
+  rDialog.querySelector('.dialog-buttons').before(rSide);
+  rSide.append(rActions, rDialog.querySelector('.dialog-buttons'), $('saveNote'), rDialog.querySelector('.fb-line'));
   rMore.append($('reportBtn'), $('replayBtn'));
   function arrangeResult() {
     const next = $('nextStepBtn'), again = $('againBtn');
@@ -256,6 +258,8 @@
     // "Not rated" / "Friend game · not rated" is a note, not a headline
     const d = $('resultDelta'); d.classList.toggle('ph-quiet', /not rated|unrated/i.test(d.textContent));
     rMore.hidden = $('reportBtn').hidden && $('replayBtn').hidden;
+    // open at the top: the outcome first, whatever got focus
+    requestAnimationFrame(() => { rDialog.scrollTop = 0; setTimeout(() => { rDialog.scrollTop = 0; }, 60); });
   }
   new MutationObserver(() => { if (!$('resultOverlay').hidden) arrangeResult(); }).observe($('resultOverlay'), { attributes: true, attributeFilter: ['hidden'] });
 
@@ -279,6 +283,8 @@
     play.setAttribute('aria-label', t === 'you' ? 'Play, your move' : t === 'them' ? 'Play, waiting for the other side' : t === 'over' ? 'Play, game over' : 'Play');
   }
   setInterval(syncTurn, 200); syncTurn();
+  // react to the status line at once, not on the next 200 ms tick (no flash of the big button or a stale marker)
+  new MutationObserver(() => { sync(); syncTurn(); }).observe($('status'), { childList: true, characterData: true, subtree: true });
   // coming back to the board from a sheet or another tab: the status line pulses once so you see whose move it is
   const pulse = () => { statusline.classList.remove('ph-pulse'); void statusline.offsetWidth; statusline.classList.add('ph-pulse'); };
   const _close = closeSheet;
