@@ -508,14 +508,20 @@ export function create(container) {
 
   // the player's own turn of the camera (polish): yaw and tilt around the board's centre, and zoom; 0/0/1 = the preset
   const orbit = { yaw: 0, tilt: 0, zoom: 1 };
+  const PHONE_FRAME = { closer: 0.09, aim: -0.5, drop: 0, steep: 0.35 };   // v1.7, tuned on an iPhone-sized 378 x 428 board area
   const orbitDefault = () => Math.abs(orbit.yaw) < 0.01 && Math.abs(orbit.tilt) < 0.01 && Math.abs(orbit.zoom - 1) < 0.01;
   const SPH = new THREE.Spherical();
   function camTarget() {
     const s = orient === 'w' ? 1 : -1;
-    const fit = Math.max(1, 1.25 / (camera.aspect || 1)); // pull back on tall/narrow screens so the whole board fits
+    let fit = Math.max(1, 1.25 / (camera.aspect || 1)); // pull back on tall/narrow screens so the whole board fits
+    // v1.7 phone layout: a tall board area leaves empty floor under the board; aim lower and come a little closer so
+    // the board fills it: a slightly steeper, closer view (only with the phone layout)
+    const T = PHONE_FRAME;
+    const tall = window.SBPhone && view !== 'overhead' ? Math.max(0, Math.min(1, (1.1 - (camera.aspect || 1)) / 0.4)) : 0;
+    fit *= 1 - T.closer * tall;
     const t = view === 'overhead'
       ? { pos: new THREE.Vector3(0, 11.4 * fit, 2.1 * s * fit), look: new THREE.Vector3(0, 0, 0.2 * s) }
-      : { pos: new THREE.Vector3(0, 7.5 * fit, 7.7 * s * fit), look: new THREE.Vector3(0, -0.6, 0.55 * s) };
+      : { pos: new THREE.Vector3(0, 7.5 * fit * (1 + (T.steep || 0) * tall), 7.7 * s * fit * (1 - 0.45 * (T.steep || 0) * tall)), look: new THREE.Vector3(0, -0.6 - T.drop * tall, (0.55 + T.aim * tall) * s) };
     if (POLISH && !orbitDefault()) {
       SPH.setFromVector3(t.pos.clone().sub(t.look));
       SPH.theta += orbit.yaw; SPH.phi = Math.min(1.32, Math.max(0.12, SPH.phi + orbit.tilt)); SPH.radius *= orbit.zoom;

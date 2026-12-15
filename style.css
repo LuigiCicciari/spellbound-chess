@@ -739,3 +739,4 @@ html.phone-ui .board-wrap #trayTop { top: 8px; bottom: auto; }
 html.phone-ui .board-wrap #trayBottom { bottom: 8px; top: auto; }
 html.phone-ui .board-wrap .tray:empty { display: none; }
 html.phone-ui .board-wrap .tray svg { width: 20px; height: 20px; }
+@media (orientation: landscape) { html.phone-ui .top h1 { font-size: 12px; letter-spacing: .04em; } }   /* the whole name fits beside the three buttons */
