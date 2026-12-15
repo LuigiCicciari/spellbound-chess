@@ -3210,7 +3210,7 @@
     $('friendOverlay').hidden = false; $('friendError').textContent = '';
     $('friendShare').hidden = true;
     renderFriendList();
-    if (profile.handle && store.get(FRIEND_SEEN, false)) await refreshFriendDot();
+    if (profile.handle && store.get(FRIEND_SEEN, false)) { refreshPeople(); await refreshFriendDot(); }
     else { friendList = friendList || []; renderFriendList(); }
   }
   $('friendBtn').onclick = () => { track('friend-open'); openFriends(); };
@@ -3285,36 +3285,58 @@
     const rank = (p) => (p.active && p.active.my_turn ? 2 : p.active ? 1 : 0);
     return [...by.values()].filter((p) => p.active || p.last).sort((a, b) => rank(b) - rank(a) || (b.at > a.at ? 1 : b.at < a.at ? -1 : 0));
   }
+  let peopleSrv = null, peopleOpen = null;      // v1.8.2: all-time list from the server; which row shows its colour choice
+  async function refreshPeople() {
+    if (!profile.handle || !window.SBLadder.isLiveConfigured()) return;
+    const r = await fcall('people');
+    if (Array.isArray(r)) { peopleSrv = r; renderFriendPeople(); }
+  }
+  function serverPeople() {
+    return peopleSrv.map((x) => ({ name: x.handle, w: x.wins, l: x.losses, d: x.draws, active: x.active, ref: x.ref, at: x.last_at || '',
+      last: { ended_at: x.last_at } }));
+  }
   function renderFriendPeople() {
-    const people = friendPeople(friendList);
+    const people = peopleSrv ? serverPeople() : friendPeople(friendList).map((p) => Object.assign(p, { ref: p.last && p.last.id, rematch: true }));
+    const foot = document.querySelector('#friendPeopleWrap .friend-foot');
+    if (foot) foot.textContent = peopleSrv ? 'Scores count all your friend games. Challenge starts a game straight away; no link needed.'
+      : 'Scores count friend games from the last 30 days. Challenge starts a game straight away, colours swapped; no link needed.';
     $('friendPeopleWrap').hidden = !people.length;
     $('friendPeople').innerHTML = people.map((p) => {
       const n = (k, one, many) => `<b>${k}</b> ${k === 1 ? one : many}`;
       const score = `<span class="fp-score">You: ${n(p.w, 'win', 'wins')} · ${n(p.l, 'loss', 'losses')}${p.d ? ` · ${n(p.d, 'draw', 'draws')}` : ''}</span>`;
       const status = p.active ? (p.active.my_turn ? 'Your move' : `${esc(p.name)}'s move`) : `last game ${ago(p.last.ended_at)}`;
       const btn = p.active ? `<button class="btn${p.active.my_turn ? ' primary' : ''}" data-act="open" data-id="${p.active.id}">${p.active.my_turn ? 'Play' : 'Open'}</button>`
-        : `<button class="btn primary" data-act="challenge" data-id="${p.last.id}">Challenge</button>`;
-      return `<div class="fp-row${p.active && p.active.my_turn ? ' my-turn' : ''}"><span class="fp-who"><span class="fp-name"><b>${esc(p.name)}</b> <span class="small">${status}</span></span>${score}</span><span class="fg-btns">${btn}</span></div>`;
+        : `<button class="btn primary" data-act="challenge" data-id="${p.ref}" aria-expanded="${peopleOpen === p.ref}">Challenge</button>`;
+      // with the server's challenge you pick your colour; the 30-day fallback (a rematch) swaps colours
+      const pick = !p.active && peopleOpen === p.ref ? `<div class="fp-pick" role="group" aria-label="Your colour against ${esc(p.name)}"><span class="small">You play</span>`
+        + (p.rematch ? `<button class="btn primary" data-act="go" data-id="${p.ref}" data-color="r">Start (colours swapped)</button>`
+          : ['w:White', 'b:Black', 'r:Random'].map((c) => { const [k, t] = c.split(':'); return `<button class="btn" data-act="go" data-id="${p.ref}" data-color="${k}">${t}</button>`; }).join('')) + '</div>' : '';
+      return `<div class="fp-row${p.active && p.active.my_turn ? ' my-turn' : ''}"><span class="fp-who"><span class="fp-name"><b>${esc(p.name)}</b> <span class="small">${status}</span></span>${score}</span><span class="fg-btns">${btn}</span>${pick}</div>`;
     }).join('');
   }
-  async function friendChallengeAsk(g) { if (await leaveCurrentOk()) friendChallenge(g); }
-  async function friendChallenge(g) {
+  async function friendChallengeAsk(id, color) { if (await leaveCurrentOk()) friendChallenge(id, color); }
+  async function friendChallenge(id, color) {
     if (friendBusy) return;
     friendBusy = true; $('friendError').textContent = '';
-    const opp = oppOf(g), r = await fcall('create', Object.assign({ rematch_of: g.id }, named()));
+    const p = (peopleSrv ? serverPeople() : []).find((x) => x.ref === id), g = (friendList || []).find((x) => x.id === id);
+    const opp = p ? p.name : g ? oppOf(g) : 'your friend';
+    let r = peopleSrv ? await fcall('challenge', Object.assign({ with_game: id, color }, named())) : { error: 'unknown action' };
+    if (r.error && /unknown action/i.test(r.error)) r = await fcall('create', Object.assign({ rematch_of: id }, named()));   // older server
+    peopleOpen = null;
     friendBusy = false;
     if (r.error) { $('friendError').textContent = friendErr(r); return; }
     track('friend-challenge-again');
     await openFriendGame(r);
-    refreshFriendDot();
+    refreshFriendDot(); refreshPeople();
     friendShare(r.code, r.my_color === 'b' ? `New game, ${opp}! You're White: your move in our Spellbound Chess game.`
       : `New game, ${opp}! I'm White. Watch for my first move in our Spellbound Chess game.`, 'Game started. Let them know:');
   }
   $('friendPeople').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-act]'); if (!b) return;
-    const g = (friendList || []).find((x) => x.id === b.dataset.id); if (!g) return;
-    if (b.dataset.act === 'challenge') { friendChallengeAsk(g); }
-    else friendOpen(g, b);
+    if (b.dataset.act === 'challenge') { peopleOpen = peopleOpen === b.dataset.id ? null : b.dataset.id; renderFriendPeople(); return; }
+    if (b.dataset.act === 'go') { friendChallengeAsk(b.dataset.id, b.dataset.color); return; }
+    const g = (friendList || []).find((x) => x.id === b.dataset.id) || (peopleSrv || []).map((x) => x.active).find((x) => x && x.id === b.dataset.id);
+    if (g) friendOpen(g, b);
   });
 
   function renderFriendList() {

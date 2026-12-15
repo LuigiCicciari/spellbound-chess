@@ -1,6 +1,7 @@
 """v1.8.1: Friends slides up like the other tabs on a phone; "Your friends" with head-to-head scores and Challenge.
 Run with /tmp/runs150r.sh (friend server on 8799, DB from $DB)."""
-import asyncio, json, urllib.request, uuid, re
+import asyncio, json, urllib.request, uuid, re, os
+OLD = os.environ.get("FRIEND_SRC", "").find("spellbound-chess") >= 0   # an older friend server: no people/challenge, 30-day list
 from playwright.async_api import async_playwright
 
 GL = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
@@ -75,14 +76,19 @@ async def main():
             const b = r.querySelector('button'); const bb = b.getBoundingClientRect();
             return { text: r.innerText.replace(/\\s+/g, ' '), btn: b.textContent, act: b.dataset.act, h: Math.round(bb.height), n: document.querySelectorAll('#friendPeople .fp-row').length }; })()""")
         await A.screenshot(path='/tmp/v181_sheet_friends.png')
-        check('2 Your friends: one row for Bo, "You: 1 win · 1 loss · 1 draw", last 30 days only', row and row['n'] == 1 and NB in row['text'] and 'You: 1 win · 1 loss · 1 draw' in row['text'], row)
+        want = 'You: 1 win · 1 loss · 1 draw' if OLD else 'You: 2 wins · 1 loss · 1 draw'
+        check('2 Your friends: one row for Bo, ' + ('last 30 days (older server)' if OLD else 'all-time score from the server'), row and row['n'] == 1 and NB in row['text'] and want in row['text'], row)
         check('2b no game going: the button is Challenge, 44 px tall', row and row['act'] == 'challenge' and row['btn'] == 'Challenge' and row['h'] >= 44, row)
 
         # 3 Challenge: a new game starts at once (no link needed), colours swapped, and the sheet gives way to the board
-        await A.click('#friendPeople button[data-act=challenge]'); await A.wait_for_timeout(3500)
-        g = sql(f"select status || '|' || (white_id = (select black_id from friend_games where id='{gid}'))::text || '|' || coalesce(rematch_of::text,'') from friend_games where rematch_of = '{gid}'")
+        await A.click('#friendPeople button[data-act=challenge]'); await A.wait_for_timeout(500)
+        picks = await A.evaluate("[...document.querySelectorAll('#friendPeople .fp-pick button')].map((b) => b.textContent)")
+        check('2c Challenge shows the colour choice' + (' (older server: colours swapped)' if OLD else ' (White, Black, Random)'), picks == (['Start (colours swapped)'] if OLD else ['White', 'Black', 'Random']), picks)
+        await A.click('#friendPeople .fp-pick button' + ('' if OLD else '[data-color=w]')); await A.wait_for_timeout(3500)
+        ann = sql(f"select white_id from friend_games where id='{gid}'")     # Ann was White in the first game
+        g = sql(f"select status || '|' || (white_id = '{ann}')::text from friend_games where created_at > now() - interval '1 minute' and status = 'active' and (white_id = '{ann}' or black_id = '{ann}') order by created_at desc limit 1")
         st = await A.evaluate("window.SBState()")
-        check('3 Challenge starts a game at once, colours swapped (Bo is White now), Ann is in it', g.startswith('active|true|') and st['friend'], (g, st.get('friend')))
+        check('3 Challenge starts a game at once, ' + ('colours swapped (Bo White)' if OLD else 'Ann White as chosen') + ', Ann is in it', g == ('active|false' if OLD else 'active|true') and st['friend'], (g, st.get('friend')))
         shared = await A.evaluate("[document.getElementById('ph-friends').classList.contains('open'), !document.getElementById('friendShare').hidden]")
         inview = await A.evaluate("(() => { const r = document.getElementById('friendShareText').getBoundingClientRect(), t = document.getElementById('phTabs').getBoundingClientRect(); return r.top >= 0 && r.bottom <= t.top + 1; })()")
         check('3b the sheet shows how to let Bo know (share), scrolled into view', shared == [True, True] and inview, (shared, inview))
@@ -95,12 +101,14 @@ async def main():
         await B.evaluate("document.getElementById('resultOverlay').hidden = true")    # Bo's card for the game ended above
         await B.click('#friendBtn'); await B.wait_for_timeout(2500)
         bl = await B.evaluate("""(() => ({ win: !document.getElementById('friendOverlay').hidden, row: (document.querySelector('#friendPeople .fp-row') || {}).innerText || '' }))()""")
-        check('5 desktop: the friend window still opens; Bo sees Ann, "Your move" and Play', bl['win'] and NA in bl['row'] and 'Your move' in bl['row'] and 'Play' in bl['row'], bl)
+        w5 = ('Your move', 'Play') if OLD else (f"{NA}'s move", 'Open')
+        check(f'5 desktop: the friend window still opens; Bo sees Ann, "{w5[0].replace(NA, "Ann")}" and {w5[1]}', bl['win'] and NA in bl['row'] and w5[0] in bl['row'] and w5[1] in bl['row'], bl)
         await B.screenshot(path='/tmp/v181_desktop.png')
         # 6 Ann: the row now shows the game going, with Open (it is Bo's move)
         await A.click('#phTabs [data-tab=friends]'); await A.wait_for_timeout(2500)
         r6 = await A.evaluate("(() => { const r = document.querySelector('#friendPeople .fp-row'); return r ? [r.innerText.replace(/\\s+/g, ' '), r.querySelector('button').dataset.act] : null; })()")
-        check("6 Ann's row: Bo's move, Open", r6 and f"{NB}'s move" in r6[0] and r6[1] == 'open', r6)
+        want6 = (f"{NB}'s move", 'open') if OLD else ('Your move', 'open')
+        check("6 Ann's row: the new game, " + want6[0].replace(NB, 'Bo') + ', ' + ('Open' if OLD else 'Play'), r6 and want6[0] in r6[0] and r6[1] == want6[1], r6)
         # 7 switching from Friends to Progress swaps sheets and closes the friend window
         await A.click('#phTabs [data-tab=progress]'); await A.wait_for_timeout(500)
         sw = await A.evaluate("[document.getElementById('ph-progress').classList.contains('open'), document.getElementById('ph-friends').classList.contains('open'), document.getElementById('friendOverlay').hidden]")

@@ -867,3 +867,8 @@ html.phone-ui #confirmOverlay { z-index: 40; }
 .fp-score { font-size: 13px; }
 html.phone-ui #ph-friends .fp-score { font-size: 14px; }
 html.phone-ui #ph-friends .friend-new { margin-top: 4px; }
+/* v1.8.2 challenge: pick your colour */
+.fp-row { flex-wrap: wrap; }
+.fp-pick { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--line); margin-top: 4px; }
+.fp-pick .btn { flex: 1; min-width: 72px; }
+html.phone-ui #ph-friends .fp-pick .btn { min-height: 44px; }

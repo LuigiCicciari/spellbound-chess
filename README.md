@@ -175,6 +175,7 @@ New players learn about rated play in four places:
 
 - On a phone, Friends slides up like the other tabs (the friend window's contents live in the sheet). On a desktop the "Play a friend" window is unchanged apart from the new list.
 - **Your friends**: one row per person you played in the last 30 days, with your score against them (wins, losses, draws), whose move it is, and one button: **Play** / **Open** for the game you have going, or **Challenge**, which starts a new game straight away (colours swapped, no link needed; it reuses the rematch of your last game together). The 30 days are how long the server keeps finished friend games.
+- **v1.8.2** (database update `supabase-update-v1.8.2.sql` + the friend Edge Function): the list is all-time (finished friend games are never deleted), and Challenge lets you pick White, Black or Random. Two new functions, `friend_people` and `friend_challenge`, callable only by the Edge Function; you can only challenge someone you have played. Without the update the website falls back to the 30-day list (tested both ways). Undo: `supabase-rollback-v1.8.2.sql`. Checks: `supabase-verify-v1.8.2.sql`.
 
 ## Phone layout (v1.7; on by default on phones since v1.7.6)
 
