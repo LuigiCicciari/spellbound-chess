@@ -251,7 +251,7 @@ export function create(container) {
   scene.background = new THREE.Color(0x15161b);
   scene.fog = new THREE.Fog(0x15161b, 17, 30);
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 60);
-  const POLISH = !!window.SBPolish;   // v1.6 polish (sky, camera you can turn), shown with ?polish=1 while it is tried
+  const POLISH = !!window.SBPolish;   // v1.6 polish (sky, camera you can turn): on by default, ?polish=0 turns it off
   if (POLISH) {
     /* A painted night sky around the hall: stars, the moon behind the Obsidian army (where the cool rim light comes
        from), and layers of distant mountains with a castle. Drawn once on a canvas; no image files. */

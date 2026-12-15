@@ -60,10 +60,11 @@
   /* v1.6 polish (sky, a camera you can turn, sharper battles and wins, the next goal), shown with ?polish=1 while it is
      tried and remembered per browser like ?accounts=1; ?polish=0 turns it off. */
   try {
+    // v1.6: the polished look is the default. ?polish=0 turns it off on this device (remembered), ?polish=1 back on.
     if (/[?&]polish=1/.test(location.search)) localStorage.setItem('spellbound.polishFlag', 'true');
-    if (/[?&]polish=0/.test(location.search)) localStorage.removeItem('spellbound.polishFlag');
-    window.SBPolish = localStorage.getItem('spellbound.polishFlag') === 'true';
-  } catch (e) { window.SBPolish = false; }
+    if (/[?&]polish=0/.test(location.search)) localStorage.setItem('spellbound.polishFlag', 'false');
+    window.SBPolish = localStorage.getItem('spellbound.polishFlag') !== 'false';
+  } catch (e) { window.SBPolish = true; }
   if (window.SBPolish) document.documentElement.classList.add('polish');
   if (window.SBRender3D && webglOK() && !/[?&]flat\b/.test(location.search)) {
     try { $('board3d').hidden = false; svg.style.display = 'none'; R = window.SBRender3D.create($('board3d')); } catch (e) { R = null; window.SB3DError = 'the 3D board could not start (' + ((e && e.message) || e) + ')'; }
@@ -154,6 +155,7 @@
   const openingOf = (sans) => (window.SBOpenings ? window.SBOpenings.name(sans) : '');
   function renderMoves() {
     const ol = $('moveList'); ol.innerHTML = '';
+    if (window.SBPolish) ol.closest('.card').classList.toggle('no-moves', !game.sanHistory.length && !puzzle);   // v1.6: no empty Moves box
     const op = puzzle ? '' : openingOf(game.sanHistory); $('openingName').textContent = op ? '· ' + op : ''; $('openingName').title = op;
     const h = game.sanHistory;
     if (puzzle) { // a puzzle starts mid-game: number from the puzzle position, and Black may move first
@@ -476,6 +478,7 @@
   function showResult() {
     const { res, reason } = gameOver;
     $('resultTitle').textContent = res === 'W' ? 'Victory!' : res === 'D' ? 'Draw' : 'Defeat';
+    $('resultOverlay').querySelector('.dialog').dataset.res = res;          // v1.6: the card's look follows the result
     const why = reason === 'timeout' && res === 'D' ? RESULT_DRAW_TIMEOUT : (REASONS[reason] || '');
     $('resultTip').hidden = !(reason === 'stalemate' && material(playerColor) > material(playerColor === 'w' ? 'b' : 'w'));
     $('resultSub').textContent = `${res === 'W' ? 'You beat' : res === 'D' ? 'You drew with' : 'You lost to'} Level ${level} ${LEVELS[level].name} ${why} in ${Math.ceil(game.sanHistory.length / 2)} move${Math.ceil(game.sanHistory.length / 2) === 1 ? '' : 's'}.`;
@@ -499,6 +502,10 @@
     const el = $('resultDelta');
     el.className = 'result-delta ' + (d > 0.5 ? 'good' : d < -0.5 ? 'alert' : 'neutral');
     el.textContent = `${d > 0.5 ? '▲ +' : d < -0.5 ? '▼ −' : '■ ±'}${Math.abs(Math.round(d))}`;
+    if (window.SBPolish && rated() && !unrated && profile.handle) {      // v1.6: where the rating goes
+      const to = document.createElement('span'); to.className = 'delta-to';
+      to.textContent = `${Math.round(me.rating)} → ${Math.round(me.rating + d)}`; el.appendChild(to);
+    }
     const auto = !!(profile.handle && profile.start);
     $('saveBtn').disabled = unrated; $('saveBtn').textContent = auto ? 'Saving…' : 'Save to leaderboard';
     $('saveNote').textContent = unrated ? 'Stockfish could not load during this game, so it can\'t be rated.' : auto ? '' : 'Choose a name to join the leaderboard. After that, rated games save automatically.';
@@ -513,6 +520,9 @@
     $('reportBtn').hidden = game.sanHistory.length < 2;
     $('resultOverlay').hidden = false;
     showNextStep(res);
+    // v1.6: saving happens by itself, so its button reads as a quiet status, and the next step is the main button
+    $('saveBtn').classList.toggle('as-status', !!window.SBPolish && auto && rated() && !unrated);
+    if (window.SBPolish && !$('nextStep').hidden && $('joinBtn').hidden) { $('nextStepBtn').focus(); return; }
     ($('saveBtn').hidden ? ($('joinBtn').hidden ? $('againBtn') : $('joinBtn')) : $('saveBtn')).focus();
   }
   /* v1.1.11: one clear next thing after every game: the next level after a win, today's puzzle otherwise. */
@@ -1823,6 +1833,8 @@
     del.className = 'delta ' + (d > 0.5 ? 'good' : d < -0.5 ? 'alert' : 'neutral');
     del.textContent = d > 0.5 ? `▲ +${Math.round(d)}` : d < -0.5 ? `▼ −${Math.abs(Math.round(d))}` : '■ ±0';
     $('record').textContent = `W ${me.w} · D ${me.d} · L ${me.l}`;
+    // v1.6 (polished look): no empty rating for someone who hasn't played; the card keeps only the name and ✎
+    document.querySelector('.rating-card').classList.toggle('no-games', !!window.SBPolish && !me.games);
     if (!me.games) $('ratingSub').textContent = 'Finish a game to get your rating. You choose a starting level the first time.';
     else {
       const rank = me.rank ? `Rank #${me.rank} of ${ladderData.totalRanked}` : `Ranked after ${window.SBLadder.PROVISIONAL} games (${me.games} so far)`;
@@ -1882,7 +1894,9 @@
     }
     const list = ladderTab === 'today' ? ladderData.today : ladderData.ranked;
     if (!list.length) {
-      body.innerHTML = `<div class="empty">${ladderTab === 'today' ? 'No saved games yet today.' : `Nobody is ranked yet. Players appear after ${window.SBLadder.PROVISIONAL} saved games.`}</div>`;
+      body.innerHTML = window.SBPolish   // v1.6: one quiet line instead of an explanation
+        ? `<div class="empty quiet">${ladderTab === 'today' ? 'No games yet today.' : 'No ranked players yet.'}</div>`
+        : `<div class="empty">${ladderTab === 'today' ? 'No saved games yet today.' : `Nobody is ranked yet. Players appear after ${window.SBLadder.PROVISIONAL} saved games.`}</div>`;
       return;
     }
     const top = list.slice(0, 10);
@@ -2044,7 +2058,8 @@
     }
     // to be on the puzzle board you need a name before the clock starts (naming afterwards would skip the clock)
     const live = window.SBLadder.isLiveConfigured();
-    if (!practice && live && !profile.handle && store.get('spellbound.joinAsked', 0) !== day) {
+    // v1.6 (polished look): no question first. Just play; the result card offers the board afterwards.
+    if (!window.SBPolish && !practice && live && !profile.handle && store.get('spellbound.joinAsked', 0) !== day) {
       store.set('spellbound.joinAsked', day);            // ask once a day
       const join = await confirmBox("Join today's puzzle board?", 'Pick a leaderboard name first and your time counts. Or just play: your result stays in this browser.');
       if (join) await askName();
@@ -2581,8 +2596,28 @@
     return parts.join(' · ');
   }
   function showRewardLine(el, w) {
+    if (window.SBPolish && w) { showRewardCard(el, w); return; }
+    el.classList.remove('rw-card');
     el.textContent = rewardText(w); el.hidden = !w;
     if (w && w.notes && w.notes.length) { const ul = document.createElement('div'); ul.className = 'reward-notes'; ul.textContent = w.notes.join('\n'); el.appendChild(ul); }
+  }
+  /* v1.6: the rewards a game or puzzle earned, as one big total with the quests and badges as chips */
+  function showRewardCard(el, w) {
+    const notes = (w.notes || []).map((t) => {
+      const m = String(t).match(/^(\S+)\s+(?:Quest done:|Badge:)?\s*(.*?)\s*\+(\d+)\s*✦\s*$/u);
+      return m ? { ico: m[1], label: m[2], n: Number(m[3]) } : { ico: '', label: String(t), n: 0 };
+    });
+    const total = (w.n || 0) + notes.reduce((a, x) => a + x.n, 0);
+    const why = [];
+    if (w.base > 0) why.push(`${w.bonus ? w.base * 2 : w.base} for this ${w.why === 'puzzle' ? 'puzzle' : 'game'}${w.bonus ? ' (doubled: first today)' : ''}`);
+    why.push(`🔥 Day ${w.streak}`);
+    if (w.milestone) why.push(`${w.streak}-day streak +${w.milestone}`);
+    if (w.shieldUsed) why.push(w.shieldUsed === 1 ? 'an ember kept your flame alive' : `${w.shieldUsed} embers kept your flame alive`);
+    el.classList.add('rw-card');
+    el.innerHTML = (total > 0 ? `<div class="rw-total"><span class="rw-num">+${total.toLocaleString()}</span><span class="rw-unit">✦ runes</span></div>` : '')
+      + `<div class="rw-why">${esc(why.join(' · '))}</div>`
+      + (notes.length ? `<div class="rw-chips">${notes.map((x) => `<span class="rw-chip">${esc(x.ico)} ${esc(x.label)}${x.n ? ` <b>+${x.n}</b>` : ''}</span>`).join('')}</div>` : '');
+    el.hidden = false;
   }
   function renderRewards() {
     const r = rewards(), st = streakToday(r), today = dayKey();

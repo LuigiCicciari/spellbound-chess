@@ -569,3 +569,42 @@ body.welcome .statusline, body.welcome .cam-reset { visibility: hidden; }
 @keyframes wc-in-below { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 
 .sw-rune { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin: 0 3px; border: 1px solid rgba(0,0,0,.4); vertical-align: middle; }   /* v1.5.10 rune colour swatch */
+
+/* ---------- v1.6 result card (polished look): the outcome, the rating move and the runes earned come first ---------- */
+html.polish .dialog.result { text-align: center; }
+html.polish .dialog.result .result-title { font-size: 34px; letter-spacing: .02em; margin-bottom: 2px; }
+html.polish .dialog.result[data-res="W"] .result-title { color: #F2D27A; text-shadow: 0 0 18px rgba(242, 201, 76, .35); }
+html.polish .dialog.result[data-res="W"] .result-title::before { content: '♛'; display: block; font-size: 30px; line-height: 1; margin-bottom: 4px; color: #F2C94C; text-shadow: 0 0 14px rgba(242, 201, 76, .55); }
+html.polish .dialog.result[data-res="L"] .result-title { color: var(--text-2); }
+html.polish .dialog.result .result-sub { color: var(--text-2); }
+html.polish .dialog.result .result-delta { margin: 10px 0 8px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+html.polish .dialog.result .delta-to { font: 600 14px var(--sans); color: var(--text-2); letter-spacing: .02em; }
+html.polish .reward-line.rw-card { margin: 10px auto 4px; padding: 12px 14px; max-width: 420px; border-radius: 12px; color: var(--text);
+  background: linear-gradient(180deg, rgba(242, 201, 76, .10), rgba(242, 201, 76, .03)); border: 1px solid rgba(242, 201, 76, .35); }
+html.polish .rw-total { display: flex; align-items: baseline; justify-content: center; gap: 8px; }
+html.polish .rw-num { font: 800 34px var(--serif); color: #F2D27A; line-height: 1.1; }
+html.polish .rw-unit { font: 600 15px var(--sans); color: #E8C66A; }
+html.polish .rw-why { font-size: 13px; color: var(--text-2); margin-top: 2px; }
+html.polish .rw-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
+html.polish .rw-chip { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, .06); border: 1px solid var(--line); }
+html.polish .rw-chip b { color: #E8C66A; font-weight: 700; }
+html.polish .dialog.result .next-step { justify-content: center; background: none; padding: 4px 0; flex-direction: column; gap: 6px; }
+html.polish .dialog.result .next-step .btn { background: var(--good); border-color: var(--good); color: #fff; font-weight: 600; min-height: 44px; padding: 0 22px; font-size: 15px; }
+html.polish .dialog.result .dialog-buttons { justify-content: center; }
+html.polish #saveBtn.as-status { background: none; border-color: transparent; color: var(--text-2); font-weight: 500; box-shadow: none; }
+html.polish #saveBtn.as-status:disabled { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  html.polish .overlay:not([hidden]) .dialog.result > * { animation: rc-in .38s ease-out both; }
+  html.polish .overlay:not([hidden]) .dialog.result > :nth-child(2) { animation-delay: .05s; }
+  html.polish .overlay:not([hidden]) .dialog.result > :nth-child(3) { animation-delay: .1s; }
+  html.polish .overlay:not([hidden]) .dialog.result > :nth-child(4) { animation-delay: .15s; }
+  html.polish .overlay:not([hidden]) .dialog.result > :nth-child(5) { animation-delay: .22s; }
+  html.polish .overlay:not([hidden]) .dialog.result > :nth-child(n+6) { animation-delay: .28s; }
+  @keyframes rc-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+}
+
+/* v1.6 empty states (polished look) */
+html.polish .rating-card.no-games .rating-row, html.polish .rating-card.no-games .sub, html.polish .rating-card.no-games .spark,
+html.polish .rating-card.no-games .label { display: none; }
+html.polish .card.moves.no-moves { display: none; }
+html.polish .empty.quiet { padding: 8px 0; font-size: 13px; color: var(--text-2); }
