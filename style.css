@@ -832,3 +832,12 @@ html.phone-ui .dialog.result #joinBtn { background: none; border: 1px solid var(
   html.phone-ui .dialog.result .result-delta { margin: 4px 0; }
   html.phone-ui .dialog.result .reward-line { margin-top: 4px; }
 }
+
+/* ---------- v1.8 finding rated games ---------- */
+.ladder-join { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 8px 0 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; color: var(--text-2); }
+.ladder-join[hidden] { display: none; }
+.ladder-join .btn { min-height: 36px; }
+html.phone-ui .ladder-join { font-size: 14px; }
+html.phone-ui .ladder-join .btn { min-height: 44px; font-size: 14px; }
+.welcome-card .wc-links { flex-wrap: wrap; row-gap: 6px; }
+html.phone-ui .welcome-card .wc-links { gap: 14px; }

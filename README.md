@@ -163,6 +163,14 @@ A retried save that already landed is answered from the reward ledger before any
 
 Since v1.6 everyone gets the polished look by default: the sky and round floor, the camera you can turn, capture close-ups (Close-ups: Off turns them off), the victory moment, the welcome card for new visitors, the result card with the runes you earned, and no empty rating or Moves boxes before your first game. Add `?polish=0` to the address to switch it off on that device (remembered), and `?polish=1` to switch it back on.
 
+## Finding rated games (v1.8)
+
+New players learn about rated play in four places:
+- the welcome card has a **🏆 Play rated** link (it asks for a name, no sign-up) and a line saying a name can be picked any time;
+- after any casual game (win, loss or draw), a player without a name gets **Pick a name** on the result card; a player with a name gets **Play rated next**;
+- the Leaderboard shows **Not on the board yet? Pick a name, play Rated** to players without a name;
+- the New game sheet keeps its Casual / Rated switch.
+
 ## Phone layout (v1.7; on by default on phones since v1.7.6)
 
 Since v1.7.6 the phone layout is the default on touch phones. `?phone=0` switches back to the classic layout for that browser (remembered); `?phone=1` switches it on again. Desktops, tablets and embeds (Tableau) never use it.
