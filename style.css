@@ -740,3 +740,31 @@ html.phone-ui .board-wrap #trayBottom { bottom: 8px; top: auto; }
 html.phone-ui .board-wrap .tray:empty { display: none; }
 html.phone-ui .board-wrap .tray svg { width: 20px; height: 20px; }
 @media (orientation: landscape) { html.phone-ui .top h1 { font-size: 12px; letter-spacing: .04em; } }   /* the whole name fits beside the three buttons */
+/* v1.7.2 phone layout: the board keeps one size. The strip under it (150 px) holds either the status, play bar and main
+   button, or, for a first visit, a compact welcome card, so tapping Play doesn't make the board jump. */
+@media (orientation: portrait) {
+  html.phone-ui.ph-3d .board-wrap, html.phone-ui.ph-3d body.is3d .board-wrap { flex: none; height: calc(100% - 150px); }
+}
+html.phone-ui body.welcome .statusline { display: none; }
+html.phone-ui .welcome-card.below { margin: 6px 12px 0; padding: 10px 14px 10px; box-sizing: border-box; max-height: 144px; overflow: hidden; }
+html.phone-ui .welcome-card .wc-title { font-size: 17px; }
+html.phone-ui .welcome-card .wc-sub { margin: 2px 0 8px; font-size: 13px; line-height: 1.3; }
+html.phone-ui .welcome-card .wc-play { min-height: 42px; font-size: 17px; }
+html.phone-ui .welcome-card .wc-links { margin-top: 6px; font-size: 13px; }
+html.phone-ui .welcome-card .wc-small { display: none; }
+@media (orientation: landscape) {
+  html.phone-ui .top { padding-left: 4px; padding-right: 0; }
+  html.phone-ui .top h1 { font-size: 11px; letter-spacing: .02em; }
+  html.phone-ui .top-actions { gap: 4px; }
+  html.phone-ui .top-actions .icon-btn { min-width: 40px; width: 40px; min-height: 40px; height: 40px; padding: 0; }
+  html.phone-ui .welcome-card.below { margin: 4px 0 0; max-height: none; }
+}
+html.phone-ui .welcome-card.below { padding: 8px 14px 8px; }
+html.phone-ui .welcome-card .wc-sub { margin: 2px 0 6px; }
+html.phone-ui .welcome-card .wc-play { min-height: 40px; }
+html.phone-ui .welcome-card .wc-links { margin-top: 4px; }
+@media (orientation: landscape) {
+  html.phone-ui .app { grid-template-rows: auto auto auto auto max-content 1fr; }
+  html.phone-ui .welcome-card.below { overflow: visible; }
+}
+@media (orientation: portrait) { html.phone-ui .welcome-card.below { margin-top: 2px; max-height: 148px; } html.phone-ui .welcome-card .wc-title { line-height: 1.2; } }

@@ -180,6 +180,24 @@ async def main():
         check('10 one-finger taps still move pieces in the phone layout', mv['moves'] >= 1, mv)
         await c.close()
 
+        # 12 a first visit: the compact welcome card fits under the board, the board keeps its size when Play is tapped
+        for land in (False, True):
+            c = await ctx_for(b, iph, landscape=land)
+            await c.add_init_script("if(!sessionStorage.y){sessionStorage.y=1;localStorage.setItem('spellbound.phoneUI','true')}")
+            pg = await c.new_page(); pg.errs = []; pg.on('pageerror', lambda e: pg.errs.append(str(e)))
+            await pg.goto('http://localhost:8765/index.html'); await pg.wait_for_timeout(10000)
+            m = await pg.evaluate("""(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const x = e.getBoundingClientRect(); return [Math.round(x.top), Math.round(x.bottom), Math.round(x.height), Math.round(x.left), Math.round(x.right)]; };
+                return { card: r('.welcome-card'), board: r('.board-wrap'), tabs: r('#phTabs'), title: (() => { const h = document.querySelector('.top h1'); return h.scrollWidth <= h.clientWidth + 1; })() }; })()""")
+            await pg.screenshot(path=f'/tmp/v17/welcome_{"land" if land else "port"}.png')
+            full = await pg.evaluate("(() => { const c = document.querySelector('.welcome-card'); const r = c.getBoundingClientRect(); const last = c.querySelector('.wc-links').getBoundingClientRect(); return c.scrollHeight <= c.clientHeight + 1 && last.bottom <= r.bottom + 1 && r.height >= 120; })()")
+            ok_card = m['card'] and m['card'][1] <= m['tabs'][0] + 1 and m['card'][0] >= 0 and full
+            await pg.click('.welcome-card .wc-play'); await pg.wait_for_timeout(1500)
+            after = await pg.evaluate("Math.round(document.querySelector('.board-wrap').getBoundingClientRect().height)")
+            name = 'landscape' if land else 'portrait'
+            check(f'12 {name}: the welcome card fits fully above the tab bar, the whole title shows, the board keeps its size after Play', ok_card and m['title'] and abs(after - m['board'][2]) <= 1, (m, after))
+            check(f'12b {name}: no page errors on a first visit', not pg.errs, pg.errs[:3])
+            await c.close()
+
         # 11 unchanged elsewhere: a desktop (mouse) and an embed ignore the flag
         c = await ctx_for(b, viewport={'width': 1366, 'height': 860}); pg = await page(c, 'http://localhost:8765/index.html?phone=1')
         d = await pg.evaluate("[document.documentElement.classList.contains('phone-ui'), !!document.getElementById('phTabs'), getComputedStyle(document.querySelector('.side')).display]")
