@@ -1,4 +1,4 @@
-// Spellbound Chess: friend (Supabase Edge Function), v1.2.0
+// Spellbound Chess: friend (Supabase Edge Function), v1.2.0 (people and challenge added in v1.8.2)
 //
 // Turn-based games against a friend, by link. Every action goes through here; the database functions
 // (supabase-update-v1.2.0.sql) can only be called with the server key. For a move, this function loads the game,
@@ -7,6 +7,7 @@
 //
 // Actions: peek {code} · create {color, rematch_of?} · join {code} · list · get {game_id}
 //          move {game_id, ply, uci} · resign {game_id} · draw {game_id, draw: offer|accept|decline}
+//          people (v1.8.2: everyone you have played, all-time score) · challenge {with_game, color} (v1.8.2)
 // Every action except peek sends p_player_id + p_secret (and p_handle/p_start_rating for create and join).
 //
 // Deploy: Supabase dashboard → Edge Functions → Deploy a new function → Via Editor, name it  friend ,
@@ -460,6 +461,14 @@ Deno.serve(async (req) => {
         return reply(200, await rpc('friend_join', { ...named, p_code: code }));
       case 'list':
         return reply(200, await rpc('friend_list', who));
+      case 'people':
+        return reply(200, await rpc('friend_people', who));
+      case 'challenge': {
+        const withGame = typeof b.with_game === 'string' && UUID.test(b.with_game) ? b.with_game : null;
+        if (!withGame) throw new Refused(400, 'you can only challenge someone you have played');
+        const color = ['w', 'b', 'r'].includes(b.color) ? b.color : 'r';
+        return reply(200, await rpc('friend_challenge', { ...named, p_with_game: withGame, p_color: color }));
+      }
       case 'get':
         if (!gameId) throw new Refused(400, 'game not found');
         return reply(200, await rpc('friend_get', { ...who, p_game_id: gameId }));
