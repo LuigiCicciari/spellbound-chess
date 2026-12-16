@@ -418,7 +418,7 @@
     }
     if (game.inCheck()) { R.pulseCheck(); if (R.checkGuard) R.checkGuard(game.kingSquare(game.turn)); if (R.thunder) R.thunder(); }
     if (watching) { setStatus(`Watching · ${colorOf(played.piece) === 'w' ? 'Moonstone' : 'Obsidian'} played ${played.san}`); engineTurn(); }
-    else if (game.turn === playerColor) { phase = 'player'; setStatus(game.inCheck() ? 'Check! Your move' : `${moverName !== 'You' ? moverName + ' played ' + played.san + ' · ' : ''}Your move`, game.inCheck()); refreshMarks(); noteDanger(); }
+    else if (game.turn === playerColor) { phase = 'player'; setStatus(game.inCheck() ? 'Check! Your move' : `${moverName !== 'You' ? plainMove(moverName, played) + ' · ' : ''}Your move`, game.inCheck()); refreshMarks(); noteDanger(); }
     else if (friend) { if (friend.server) friendSettle(friend.server); }
     else { engineTurn(); }
     updateButtons();
@@ -509,7 +509,7 @@
     if (friend) {                                       // v1.2.0: friend games aren't rated
       const n = Math.ceil(game.sanHistory.length / 2);
       $('resultSub').textContent = `${res === 'W' ? 'You beat' : res === 'D' ? 'You drew with' : 'You lost to'} ${friend.opp} ${why}${n ? ` in ${n} move${n === 1 ? '' : 's'}` : ''}.`;
-      $('resultDelta').className = 'result-delta neutral'; $('resultDelta').textContent = 'Friend game · not rated';
+      $('resultDelta').className = 'result-delta neutral quiet'; $('resultDelta').textContent = 'Friend game · not rated';
       $('saveBtn').hidden = true; $('joinBtn').hidden = true; $('nextStep').hidden = true;
       $('saveNote').textContent = friend.canRematch === false ? '' : `Rematch swaps colours. ${friend.opp} sees it in their games.`;
       $('againBtn').hidden = friend.canRematch === false;
@@ -531,9 +531,9 @@
     const auto = !!(profile.handle && profile.start);
     $('saveBtn').disabled = unrated; $('saveBtn').textContent = auto ? 'Saving…' : 'Save to leaderboard';
     $('saveNote').textContent = unrated ? 'Stockfish could not load during this game, so it can\'t be rated.' : auto ? '' : 'Choose a name to join the leaderboard. After that, rated games save automatically.';
-    if (unrated) { el.textContent = 'Unrated game'; $('saveBtn').textContent = 'Not rated'; }
+    if (unrated) { el.textContent = 'Unrated game'; el.classList.add('quiet'); $('saveBtn').textContent = 'Not rated'; }
     $('saveBtn').hidden = !rated();
-    if (!rated()) { $('saveBtn').disabled = true; $('saveBtn').textContent = 'Casual game'; el.className = 'result-delta neutral'; el.textContent = 'Not rated'; $('saveNote').textContent = 'Switch to Rated before your next game to play for the leaderboard.'; }
+    if (!rated()) { $('saveBtn').disabled = true; $('saveBtn').textContent = 'Casual game'; el.className = 'result-delta neutral quiet'; el.textContent = 'Not rated'; $('saveNote').textContent = 'Switch to Rated before your next game to play for the leaderboard.'; }
     // v1.1.9 / v1.8: after a Casual game, invite a newcomer onto the leaderboard (no sign-up, one name), whatever the result;
     // a player who already has a name gets one tap to make the next game Rated
     const long = game.sanHistory.length >= 2, live = window.SBLadder.isLiveConfigured();
@@ -719,6 +719,13 @@
     selected = sq;
     const ms = legalFrom(sq);
     refreshMarks({ selected: sq, targets: [...new Set(ms.map((m) => m.to))], captures: ms.filter((m) => m.captured).map((m) => m.to) });
+  }
+  // v1.11.1: "Stones moved a knight (Nf6)", "Stones took your bishop (Bxe4)": readable without chess notation
+  const PIECE_WORD = { P: 'pawn', N: 'knight', B: 'bishop', R: 'rook', Q: 'queen', K: 'king' };
+  function plainMove(who, m) {
+    const t = (p) => PIECE_WORD[String(p).toUpperCase()] || 'piece';
+    if (m.flags && /[kq]/.test(m.flags) && t(m.piece) === 'king') return `${who} castled (${m.san})`;
+    return m.captured ? `${who} took your ${t(m.captured)} (${m.san})` : `${who} moved a ${t(m.piece)} (${m.san})`;
   }
   function clearSelection() { selected = null; if (R.relax) R.relax(); refreshMarks(); }
 
@@ -966,7 +973,7 @@
     welcomeOn = true; document.body.classList.add('welcome');
     const c = document.createElement('div'); c.className = 'welcome-card'; c.id = 'welcomeCard'; c.setAttribute('role', 'dialog'); c.setAttribute('aria-label', 'Welcome');
     c.innerHTML = `<div class="wc-title">Stone armies that really fight</div>
-      <div class="wc-sub">You lead the pale army. Tap a piece, then a glowing square.</div>
+      <div class="wc-sub">${window.SBPhone ? 'Tap a piece, then a glowing square.' : 'You lead the pale army. Tap a piece, then a glowing square.'}</div>
       <button type="button" class="btn primary wc-play">Play</button>
       <div class="wc-links"><button type="button" class="link wc-puzzle">🧩 ${window.SBPhone ? 'Puzzle' : "Today's puzzle"}</button>${window.SBPhone && !store.get('spellbound.tutorialDone', false) ? '<button type="button" class="link wc-learn">📖 Learn</button>' : ''}<button type="button" class="link wc-watch"${window.SBPhone && !store.get('spellbound.tutorialDone', false) ? ' hidden' : ''}>▶ ${window.SBPhone ? 'Watch' : 'Watch a battle'}</button>${!profile.handle && window.SBLadder.isLiveConfigured() ? '<button type="button" class="link wc-rated">🏆 Play rated</button>' : ''}</div>${window.SBPhone || store.get('spellbound.tutorialDone', false) ? '' : '<button type="button" class="link wc-learn">📖 New to chess? Learn in 2 minutes</button>'}
       <div class="wc-small">Casual practice with undo and hints. No sign-up. Pick a name any time to play Rated and climb the leaderboard.</div>`;
@@ -1153,7 +1160,7 @@
     const counts = { blunder: 0, mistake: 0, inaccuracy: 0 }; mine.forEach((m) => { const k = kind(m.drop); if (k) counts[k]++; });
     const res = gameOver ? gameOver.res : '';
     const op = openingOf(final.sanHistory);
-    $('reportSub').textContent = `${res === 'W' ? 'Victory' : res === 'D' ? 'Draw' : 'Defeat'} against ${friend ? friend.opp : `Level ${level} ${LEVELS[level].name}`} · ${Math.ceil(n / 2)} moves · ${friend ? 'Friend' : mode === 'rated' ? 'Rated' : 'Casual'} game${op ? ' · ' + op : ''}`;
+    $('reportSub').textContent = `${res === 'W' ? 'Victory' : res === 'D' ? 'Draw' : 'Defeat'} against ${friend ? friend.opp : `Level ${level} ${LEVELS[level].name}`} · ${Math.ceil(n / 2)} move${Math.ceil(n / 2) === 1 ? '' : 's'} · ${friend ? 'Friend' : mode === 'rated' ? 'Rated' : 'Casual'} game${op ? ' · ' + op : ''}`;
     const stat = (v, label) => `<div class="stat"><b>${v === null ? '…' : v}</b><span>${label}</span></div>`;
     $('reportStats').innerHTML = stat(avg(mine) === null ? null : avg(mine) + '%', 'Your accuracy') + stat(avg(theirs) === null ? null : avg(theirs) + '%', friend ? `${esc(friend.opp)}'s accuracy` : "The stones' accuracy")
       + stat(`${caps(playerColor)} · ${caps(them)}`, `Captures (you · ${friend ? esc(friend.opp) : 'stones'})`) + stat(report.done ? `${counts.blunder} · ${counts.mistake} · ${counts.inaccuracy}` : null, 'Blunders · mistakes · inaccuracies');
@@ -2184,7 +2191,7 @@
     { t: 'The bishop', fen: '4k3/8/8/6p1/8/8/3B4/4K3 w - - 0 1', goal: { to: 'g5' }, show: 'd2g5',
       say: 'Bishops slide diagonally, any distance. Capture the pawn.',
       done: 'Each bishop stays on its own colour of square forever.' },
-    { t: 'The knight', fen: '4k3/8/8/8/3r4/3PPP2/4N3/4K3 w - - 0 1', goal: { to: 'd4' }, show: 'e2d4',
+    { t: 'The knight', fen: '4k3/8/8/8/3r4/3PPP2/4N3/6K1 w - - 0 1', goal: { to: 'd4' }, show: 'e2d4',
       say: 'Knights move in an L: two squares one way, then one to the side. They are the only piece that can jump over others. Capture the rook.',
       done: 'Knights are tricky: always look where they can jump.' },
     { t: 'The queen', fen: '4k3/8/8/7n/8/8/8/3QK3 w - - 0 1', goal: { to: 'h5' }, show: 'd1h5',
@@ -3365,7 +3372,7 @@
     $('friendCreate').disabled = true;
     const r = await fcall('create', Object.assign({ color: pick ? pick.value : 'r' }, named()));
     $('friendCreate').disabled = false;
-    if (r.error) { $('friendError').textContent = friendErr(r); return; }
+    if (r.error) { $('friendOverlay').hidden = false; $('friendError').textContent = friendErr(r); return; }
     store.set(FRIEND_SEEN, true);
     track('friend-challenge');
     friendShare(r.code, `${profile.handle} challenges you to a game of Spellbound Chess! Tap the link to accept. Move whenever you have time.`, 'Send this link to your friend:');
@@ -3466,7 +3473,7 @@
     if (r.error && /unknown action/i.test(r.error)) r = await fcall('create', Object.assign({ rematch_of: id }, named()));   // older server
     peopleOpen = null;
     friendBusy = false;
-    if (r.error) { $('friendError').textContent = friendErr(r); return; }
+    if (r.error) { $('friendOverlay').hidden = false; $('friendError').textContent = friendErr(r); return; }
     track('friend-challenge-again');
     await openFriendGame(r);
     refreshFriendDot(); refreshPeople();

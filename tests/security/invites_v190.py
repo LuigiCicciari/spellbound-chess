@@ -87,6 +87,7 @@ G, Gsec, Gn = player('InvG')
 for i in range(10):
     q, qs, qn = player(f'Cap{i}')
     sql(f"insert into public.invites (invitee_id, inviter_id, via, rewarded_at, inviter_runes, invitee_runes) values ('{q}', '{G}', 'link', now(), 100, 100)")
+    sql(f"insert into public.reward_txns (player_id, txn_id, kind, runes, result) values ('{G}', 'invite:{q}', 'invite', 100, '{{}}')")   # v1.11.1: the limit counts the ledger
 H, Hsec, Hn = player('InvH')
 cg = j(f"select public.invite_code('{G}', '{Gsec}')")['code']
 j(f"select public.invite_claim('{H}', '{Hsec}', null, 800, '{cg}', null)")

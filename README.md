@@ -171,6 +171,15 @@ New players learn about rated play in four places:
 - the Leaderboard shows **Not on the board yet? Pick a name, play Rated** to players without a name;
 - the New game sheet keeps its Casual / Rated switch.
 
+## Review fixes (v1.11.1)
+
+An independent security review and an independent UI/UX review (15 Dec 2026). Fixed:
+- Database (`supabase-update-v1.11.1.sql`, functions only): the inviter's 10-a-month limit counts the reward ledger (deleting invited players no longer resets it) and is locked per inviter (two rewards at once can't both slip under it); Challenge opens a game already going between the two players instead of starting another (no filling someone's 20 game slots). Checks: `supabase-verify-v1.11.1.sql`; undo: `supabase-rollback-v1.11.1.sql`.
+- Offline helper: only the game's own page is kept as the offline home page (opening the privacy page no longer replaces it).
+- Phones: every dialog sits above the tab bar (Battle report, How to play, shop… could be stuck behind it); the result card is compact on short phones; the game's play bar steps aside during a puzzle and the Puzzle tab is lit; a gear icon for Settings; bigger welcome links.
+- Everywhere: the status line says what moved in words ("Stones moved a knight (Nf6)"); "Not rated" is a small note; a failed challenge shows its reason instead of vanishing; "1 move" not "1 moves"; the knight lesson's king no longer hides the knight.
+Not changed (noted): fake-account invite farming is capped at 10 rewards a month; the site-wide new-player brake can be tripped by a script (needs per-device limits on the server, planned with notifications).
+
 ## Feels like an app (v1.11.0)
 
 - **Offline**: `sw.js` keeps the game's files on the phone. With no connection the game still opens and plays Casual games against levels 1–3 (levels 4–7 too once Stockfish has been used online). The page itself is always fetched fresh when online, versioned files (`?v=`) are kept until the next version, and the old copy is removed when a new version takes over. Server calls (leaderboard, friends, rewards) are never cached. Not used inside embeds (Tableau). Losing and regaining the connection is announced.

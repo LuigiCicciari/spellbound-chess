@@ -29,6 +29,7 @@ st, r = call(dict(A, p_secret='0' * 48, action='challenge', with_game=g['id'], c
 check("A's id with the wrong secret is refused", st >= 400, (st, r))
 st, r = call(dict(A, p_secret='0' * 48, action='people'))
 check("people with the wrong secret is refused", st >= 400, (st, r))
+call(dict(A, action='resign', game_id=g['id']))   # v1.11.1: one game at a time between two players, so finish the first
 st, r1 = call(dict(A, action='challenge', with_game=g['id'], color='b'))
 st2, r2 = call(dict(A, action='challenge', with_game=g['id'], color='b'))
 check('A challenges B as Black: active at once, A is Black', st == 200 and r1.get('status') == 'active' and r1.get('my_color') == 'b', (st, r1))
@@ -41,8 +42,8 @@ check("people: one row (B), with a game going, and no player ids sent", st == 20
 st, p = call(dict(C, action='people'))
 check('people for C (never played anyone): empty', st == 200 and p == [], (st, p))
 # 20 games limit still applies
-sql(f"insert into friend_games (code, creator_id, white_id, black_id, status, started_at) select substr(md5(random()::text),1,8), '{A['p_player_id']}', '{A['p_player_id']}', '{B['p_player_id']}', 'active', now() - interval '2 minutes' from generate_series(1, 20)")
-sql(f"update friend_games set started_at = now() - interval '5 minutes' where id = '{r1['id']}'")
+sql(f"update friend_games set status = 'over', result = '1-0', termination = 'resign', ended_at = now() where id = '{r1['id']}'")
+sql(f"insert into friend_games (code, creator_id, white_id, black_id, status, started_at) select substr(md5(random()::text),1,8), '{A['p_player_id']}', '{A['p_player_id']}', '{C['p_player_id']}', 'active', now() - interval '2 minutes' from generate_series(1, 20)")   # 20 games going with someone else
 st, r = call(dict(A, action='challenge', with_game=g['id'], color='w'))
 check('the 20-games-going limit still applies', st == 400 and '20 games' in r.get('message', ''), (st, r))
 print(f"{sum(RES)} of {len(RES)} passed")

@@ -928,3 +928,38 @@ html.phone-ui .welcome-card .wc-learn { margin-top: 4px; font-size: 13px; }
 .ib-btns .btn[hidden] { display: none; }
 html.phone-ui .install-bar { bottom: auto; top: calc(60px + env(safe-area-inset-top, 0px)); }
 html.phone-ui .ib-btns .btn { min-height: 44px; }
+
+/* ---------- v1.11.1 fixes from the independent UI/UX review ---------- */
+/* every dialog on a phone sits above the tab bar (its Close is always reachable) and clear of the notch and home bar */
+html.phone-ui .overlay { z-index: 31; box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+html.phone-ui .dialog { max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+/* "Not rated" is a small note, on every screen */
+.result-delta.quiet, html.polish .dialog.result .result-delta.quiet { font: 500 14px var(--sans); color: var(--text-2); margin: 2px 0 8px; }
+/* short phones: the reward box gets compact so the next steps show without scrolling */
+@media (orientation: portrait) and (max-height: 700px) {
+  html.phone-ui .dialog.result { padding: 14px 16px; }
+  html.phone-ui .dialog.result .result-title { font-size: 30px; margin-bottom: 0; }
+  html.phone-ui .dialog.result[data-res] .result-title::before { font-size: 20px; margin-bottom: 0; }
+  html.phone-ui .dialog.result .result-sub { font-size: 13px; margin-bottom: 4px; }
+  html.polish.phone-ui .reward-line.rw-card { padding: 8px 10px; margin: 6px auto 4px; }
+  html.phone-ui .rw-card .rw-num { font-size: 26px; }
+  html.phone-ui .rw-card .rw-why { font-size: 12px; }
+  html.phone-ui .rw-card .rw-chips { gap: 4px; margin-top: 4px; }
+  html.phone-ui .rw-card .rw-chip { font-size: 12px; padding: 2px 8px; }
+  html.phone-ui .ph-result-actions { margin-top: 8px; gap: 6px; }
+}
+/* the puzzle on a phone: the game's play bar steps aside (the puzzle has its own Hint and Exit) and the Puzzle tab is lit */
+html.phone-ui body.puzzling .ph-bar { display: none; }
+/* small things */
+html.phone-ui .welcome-card .wc-links .link { min-height: 36px; display: inline-flex; align-items: center; }
+@media (orientation: portrait) {
+  html.phone-ui .welcome-card.below { max-height: 156px; padding: 8px 14px 6px; }
+  html.phone-ui .welcome-card .wc-sub { margin: 2px 0 6px; }
+  html.phone-ui .welcome-card .wc-play { min-height: 40px; }
+  html.phone-ui .welcome-card .wc-links { margin-top: 2px; }
+  html.phone-ui .welcome-card .wc-links .link { min-height: 36px; height: 36px; }
+}
+html.phone-ui #friendShareText { font-family: var(--sans); }
+html.phone-ui .friend-colors { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+html.phone-ui .friend-colors label { white-space: nowrap; }
+@media (max-width: 340px) { html.phone-ui .brand, html.phone-ui .title, html.phone-ui header h1 { font-size: 15px; letter-spacing: .04em; } }
