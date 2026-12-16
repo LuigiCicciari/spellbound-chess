@@ -87,6 +87,24 @@
   const soundToggle = el('button', { type: 'button', class: 'btn', id: 'phSound' });
   soundToggle.onclick = () => { $('soundBtn').click(); syncSound(); };
   soundRow.append(soundToggle); setWrap.append(soundRow);
+  // v1.12.0: notifications (or how to get them on an iPhone)
+  const nWrap = el('div', { class: 'ph-push', id: 'phPush' });
+  setWrap.append(nWrap);
+  function renderPushSettings() {
+    const P = window.SBPush; if (!P) { nWrap.hidden = true; return; }
+    const st = P.state();
+    if (!st.can && !st.needsHome) { nWrap.hidden = true; return; }
+    nWrap.hidden = false;
+    if (st.needsHome) { nWrap.innerHTML = '<div class="ph-setting-row"><span>Notifications</span></div><div class="small">On iPhone, add Spellbound to your Home Screen first (Share → “Add to Home Screen”), open it from there, then turn notifications on here.</div>'; return; }
+    if (st.denied) { nWrap.innerHTML = '<div class="ph-setting-row"><span>Notifications</span><span class="small">Blocked</span></div><div class="small">They were turned off for this site in your phone\'s settings. Allow them there to turn them on.</div>'; return; }
+    nWrap.innerHTML = `<div class="ph-setting-row"><span>Notifications</span><button type="button" class="btn" id="phPushBtn" aria-pressed="${st.on}">${st.on ? 'On' : 'Off'}</button></div>`
+      + (st.on ? `<div class="ph-setting-row ph-sub"><span>Your move &amp; challenges</span><button type="button" class="btn" data-pref="move" aria-pressed="${st.prefs.move !== false}">${st.prefs.move !== false ? 'On' : 'Off'}</button></div>`
+        + `<div class="ph-setting-row ph-sub"><span>Streak reminder (6 pm)</span><button type="button" class="btn" data-pref="daily" aria-pressed="${st.prefs.daily !== false}">${st.prefs.daily !== false ? 'On' : 'Off'}</button></div>` : '');
+    nWrap.querySelector('#phPushBtn').onclick = async () => { if (window.SBPush.state().on) await window.SBPush.off(); else await window.SBPush.on(); renderPushSettings(); };
+    nWrap.querySelectorAll('[data-pref]').forEach((b) => { b.onclick = async () => { await window.SBPush.pref(b.dataset.pref, b.getAttribute('aria-pressed') !== 'true'); renderPushSettings(); }; });
+  }
+  window.SBPhoneSettings = renderPushSettings;
+  setTimeout(renderPushSettings, 0);
   // v1.11.0: vibration, only where the phone's browser allows it
   if (window.SBAudio && window.SBAudio.canHaptics) {
     const hRow = el('div', { class: 'ph-setting-row' }, '<span>Vibration</span>');
@@ -178,6 +196,7 @@
   let open = null, lastFocus = null;
   function openSheet(id) {
     if (open === id) return;
+    if (id === 'settings' && window.SBPhoneSettings) window.SBPhoneSettings();   // v1.12.0: notification state may have changed
     if (open) hide(open);
     open = id; lastFocus = document.activeElement;
     const sh = sheets[id];
