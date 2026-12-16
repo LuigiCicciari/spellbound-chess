@@ -259,7 +259,7 @@
   const rSide = el('div', { class: 'ph-result-side' });           // the actions as one block (a column of its own when sideways)
   rDialog.querySelector('.dialog-buttons').before(rSide);
   rSide.append(rActions, rDialog.querySelector('.dialog-buttons'), $('saveNote'), rDialog.querySelector('.fb-line'));
-  rMore.append($('reportBtn'), $('replayBtn'));
+  rMore.append($('shareWinBtn'), $('reportBtn'), $('replayBtn'));      // v1.9.0: Share a win
   function arrangeResult() {
     const next = $('nextStepBtn'), again = $('againBtn');
     const up = !$('nextStep').hidden && /^Play Level/.test(next.textContent);
@@ -270,7 +270,7 @@
     if (up) next.textContent = next.textContent.replace(/^Play Level (\d)$/, (m, n) => `Next: Level ${n}`);
     // "Not rated" / "Friend game · not rated" is a note, not a headline
     const d = $('resultDelta'); d.classList.toggle('ph-quiet', /not rated|unrated/i.test(d.textContent));
-    rMore.hidden = $('reportBtn').hidden && $('replayBtn').hidden;
+    rMore.hidden = $('reportBtn').hidden && $('replayBtn').hidden && $('shareWinBtn').hidden;
     // open at the top: the outcome first, whatever got focus
     requestAnimationFrame(() => { rDialog.scrollTop = 0; setTimeout(() => { rDialog.scrollTop = 0; }, 60); });
   }

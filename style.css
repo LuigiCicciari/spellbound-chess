@@ -872,3 +872,13 @@ html.phone-ui #ph-friends .friend-new { margin-top: 4px; }
 .fp-pick { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--line); margin-top: 4px; }
 .fp-pick .btn { flex: 1; min-width: 72px; }
 html.phone-ui #ph-friends .fp-pick .btn { min-height: 44px; }
+
+/* ---------- v1.9.0 invites ---------- */
+.invite-box { margin: 6px 0 12px; padding: 12px 14px; border: 1px solid rgba(232, 198, 106, .45); border-radius: 10px; background: rgba(232, 198, 106, .07); }
+.invite-box[hidden] { display: none; }
+.invite-head { font-size: 14px; line-height: 1.4; }
+.invite-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+html.phone-ui #ph-friends .invite-row .btn { min-height: 44px; }
+html.phone-ui #ph-friends .invite-head { font-size: 15px; }
+.wc-invite { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: rgba(232, 198, 106, .12); border: 1px solid rgba(232, 198, 106, .4); font-size: 14px; }
+html.phone-ui .welcome-card .wc-invite { font-size: 13px; padding: 6px 8px; }

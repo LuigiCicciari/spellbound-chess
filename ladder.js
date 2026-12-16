@@ -296,6 +296,20 @@
     }
   }
 
+  /* ---------- invites (v1.9.0): you both get runes when a new player you invited finishes a first game ----------
+     Every call answers { error } instead of throwing; a missing function (older database) reads as { error, missing }. */
+  async function inviteRpc(name, body) {
+    if (!live()) return { error: 'offline' };
+    try { return (await rest('rpc/' + name, { method: 'POST', body: JSON.stringify(body) })) || {}; }
+    catch (e) { return { error: e.message || 'network error', missing: e.status === 404, transient: !e.status || e.status >= 500 }; }
+  }
+  const who = (profile) => ({ p_player_id: profile.player_id, p_secret: profile.secret });
+  const inviteCode = (profile) => inviteRpc('invite_code', who(profile));
+  const invitePeek = (code) => inviteRpc('invite_peek', { p_code: code });
+  const inviteStatus = (profile) => inviteRpc('invite_status', who(profile));
+  const inviteClaim = (profile, by) => inviteRpc('invite_claim', Object.assign(who(profile), {
+    p_handle: profile.handle || null, p_start_rating: profile.start || 800, p_code: by.code || null, p_game_code: by.game || null }));
+
   /* ---------- daily puzzle (v1.1) ---------- */
   // All writes go through the "puzzle" Edge Function: it checks the solution, and the database keeps the clock.
   // Each returns the server's JSON, or { error, transient } (transient = couldn't reach it; refused = not transient).
@@ -365,7 +379,7 @@
     catch (e) { return { error: root.category ? root.category(e) : 'unknown', status: e.status || 0 }; }
   }
 
-  const api = { accountCall, deviceCall, verify, compute, preview, board, levelBoard, save, gameTicket, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
+  const api = { accountCall, deviceCall, verify, compute, preview, board, levelBoard, save, gameTicket, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, inviteCode, invitePeek, inviteStatus, inviteClaim, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SBLadder = api;
 })(typeof window !== 'undefined' ? window : this);

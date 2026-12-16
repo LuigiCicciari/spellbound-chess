@@ -498,6 +498,11 @@
     const why = reason === 'timeout' && res === 'D' ? RESULT_DRAW_TIMEOUT : (REASONS[reason] || '');
     $('resultTip').hidden = !(reason === 'stalemate' && material(playerColor) > material(playerColor === 'w' ? 'b' : 'w'));
     $('resultSub').textContent = `${res === 'W' ? 'You beat' : res === 'D' ? 'You drew with' : 'You lost to'} Level ${level} ${LEVELS[level].name} ${why} in ${Math.ceil(game.sanHistory.length / 2)} move${Math.ceil(game.sanHistory.length / 2) === 1 ? '' : 's'}.`;
+    // v1.9.0: a win is worth sharing (with your invite link)
+    const winMoves = Math.ceil(game.sanHistory.length / 2);
+    $('shareWinBtn').hidden = res !== 'W';
+    $('shareWinBtn').onclick = async () => shareOut(`⚔️ I beat Level ${level}, ${LEVELS[level].name}, at Spellbound Chess in ${winMoves} move${winMoves === 1 ? '' : 's'}. Your turn?`, await inviteLink(), 'win');
+    setTimeout(() => checkInviteNews(), 5000);         // a first game may have just earned an invite reward
     $('againBtn').textContent = friend ? 'Rematch' : 'Play again';
     showRewardLine($('rewardLine'), lastReward);
     if (friend) {                                       // v1.2.0: friend games aren't rated
@@ -1304,6 +1309,7 @@
         store.set('spellbound.profile', profile);
         $('nameOverlay').hidden = true; renderRating();
         syncRewards();                                  // v1.3.1: from now on, runes and streak are saved online
+        setTimeout(() => claimInvite(), 300);           // v1.9.0: record who invited this new player
         resolve(true);
       };
       $('nameCancel').onclick = () => { $('nameOverlay').hidden = true; resolve(false); };
@@ -2341,9 +2347,8 @@
   }
   $('puzzleExit').onclick = async () => { if (await leavePuzzleOk()) newGame(); };
   $('puzzleShareBtn').onclick = async () => {
-    const txt = $('puzzleShare').textContent;
-    try { if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ text: txt }); return; } } catch (e) { /* fall back to copying */ }
-    try { await navigator.clipboard.writeText(txt); toast('Result copied. Paste it anywhere.'); } catch (e) { toast('Select the text above to copy it.'); }
+    const lines = $('puzzleShare').textContent.split('\n').filter((l) => !/luigicicciari\.github\.io/.test(l));
+    shareOut(lines.join('\n'), await inviteLink(), 'puzzle');
   };
   $('puzzleNameBtn').onclick = async () => { $('puzzleOverlay').hidden = true; if (await askName()) toast('Named! Your times count from tomorrow’s puzzle.', 4000); };
   updatePuzzleDot();
@@ -3210,6 +3215,7 @@
     $('friendOverlay').hidden = false; $('friendError').textContent = '';
     $('friendShare').hidden = true;
     renderFriendList();
+    renderInviteBox(); checkInviteNews();
     if (profile.handle && store.get(FRIEND_SEEN, false)) { refreshPeople(); await refreshFriendDot(); }
     else { friendList = friendList || []; renderFriendList(); }
   }
@@ -3409,14 +3415,98 @@
     const from = p.from || 'A friend', side = p.their_color === 'w' ? 'Black' : 'White';
     const yes = await confirmBox(`${from} challenges you`, `You'd play ${side}. Moves are saved, so you can each play whenever you have time. Friend games aren't rated.`, { yes: 'Accept', no: 'Not now' });
     if (!yes) return;
+    if (!profile.handle && !store.get(INVITE_BY, null)) store.set(INVITE_BY, { game: code, at: Date.now() });   // v1.9.0
     if (!(await needName(from))) return;
     const r = await fcall('join', Object.assign({ code }, named()));
     if (r.error) { toast(friendErr(r), 5000); return; }
     store.set(FRIEND_SEEN, true);
     track('friend-join');
+    claimInvite();
     openFriendGame(r);
     refreshFriendDot();
   }
+
+  /* ---------- v1.9.0 invites and sharing ----------
+     Your invite link is the game's address with ?i=CODE. A new player who arrives through it (or through a friend's
+     challenge link), picks a name and finishes a first game earns you both runes; the server checks all of it. */
+  const INVITE_BY = 'spellbound.invitedBy', INVITE_CODE = 'spellbound.inviteCode';
+  const siteLink = () => `${location.origin}${location.pathname}`;
+  let invitesOff = false;                               // an older database without invites: hide it all
+  async function myInviteCode() {
+    if (!profile.handle || invitesOff || !window.SBLadder.isLiveConfigured()) return null;
+    const c = store.get(INVITE_CODE, null);
+    if (c && c.pid === profile.player_id && c.code) return c.code;
+    const r = await window.SBLadder.inviteCode(profile);
+    if (r && r.code) { store.set(INVITE_CODE, { pid: profile.player_id, code: r.code }); return r.code; }
+    if (r && r.missing) invitesOff = true;
+    return null;
+  }
+  async function inviteLink() { const c = await myInviteCode(); return c ? `${siteLink()}?i=${c}` : siteLink(); }
+  async function shareOut(text, url, what) {
+    track('share-' + what);
+    try { if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ text: `${text}\n${url}` }); return; } }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(`${text}\n${url}`); toast('Copied. Paste it anywhere.', 3000); }
+    catch (e) { toast('Could not copy here. Your link: ' + url, 8000); }
+  }
+  // arriving with ?i=CODE: remember it (a week) and say who invited you
+  async function handleInviteLink() {
+    const m = /[?&]i=([A-Za-z0-9]{8})\b/.exec(location.search);
+    if (!m) return;
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    if (!window.SBLadder.isLiveConfigured()) return;
+    if (!profile.handle) store.set(INVITE_BY, { code: m[1], at: Date.now() });
+    const p = await window.SBLadder.invitePeek(m[1]);
+    if (p && p.handle && !profile.handle) {
+      track('invite-arrive');
+      const line = `🎁 ${p.handle} invited you. Pick a name and finish a game: you both get ${p.runes} runes.`;
+      const wc = document.querySelector('#welcomeCard .wc-small');
+      if (wc && !window.SBPhone) { const d = document.createElement('div'); d.className = 'wc-invite'; d.textContent = line; wc.before(d); } else toast(line, 7000);
+    } else if (p && p.handle && profile.handle && p.handle !== profile.handle) toast(`Invites are for new players. You can still challenge ${p.handle} from Friends.`, 5000);
+  }
+  async function claimInvite() {
+    const by = store.get(INVITE_BY, null);
+    if (!by || !profile.handle || invitesOff) return;
+    if (!by.at || Date.now() - by.at > 7 * 864e5) { store.set(INVITE_BY, null); return; }
+    const r = await window.SBLadder.inviteClaim(profile, by);
+    if (r && r.error) { if (r.missing) { invitesOff = true; store.set(INVITE_BY, null); } return; }   // offline: try next time
+    store.set(INVITE_BY, null);
+    if (r && r.status === 'ok') { track('invite-claimed'); toast(`Welcome! Finish your first game and you and ${r.inviter} both get ${r.runes} runes.`, 6000); }
+  }
+  // rewards earned through invites: announce each once, and fetch the new balance
+  let inviteState = null;
+  async function checkInviteNews() {
+    if (!profile.handle || invitesOff || !window.SBLadder.isLiveConfigured()) return null;
+    const r = await window.SBLadder.inviteStatus(profile);
+    if (!r || r.error) { if (r && r.missing) invitesOff = true; return null; }
+    inviteState = r;
+    const news = Array.isArray(r.news) ? r.news : [];
+    if (news.length) {
+      const n = news[0];
+      toast(n.as === 'inviter' ? (n.runes > 0 ? `🎁 ${n.handle} finished their first game. You both got ${n.runes} runes!` : `🎁 ${n.handle} finished their first game. (You've reached this month's invite rewards.)`)
+        : `🎁 Your first game is done: you and ${n.handle || 'your friend'} both got ${n.runes} runes!`, 6000);
+      syncRewards(true, true);
+    }
+    renderInviteBox();
+    return r;
+  }
+  function renderInviteBox() {
+    const box = $('inviteBox'); if (!box) return;
+    box.hidden = invitesOff || !window.SBLadder.isLiveConfigured();
+    if (box.hidden) return;
+    const s = inviteState;
+    if (s && s.runes) $('inviteRunes').textContent = s.runes;
+    const inv = s && Array.isArray(s.invited) ? s.invited : [];
+    const got = inv.filter((x) => x.rewarded).length;
+    $('inviteNote').textContent = !profile.handle ? 'Pick a name first; it takes a second.'
+      : inv.length ? `${inv.length} joined · ${got} played a first game${s.left_this_month === 0 ? ' · monthly limit reached' : ''}` : 'Up to 10 rewards a month.';
+  }
+  $('inviteShareBtn').onclick = async () => {
+    if (!profile.handle && !(await askName())) return;
+    const url = await inviteLink();
+    if (!/\?i=/.test(url)) { toast('Could not make your invite link right now. Try again in a moment.', 4000); return; }
+    shareOut(`I'm playing Spellbound Chess, chess with spells and 3D armies. Pick a name, finish a game, and we both get runes:`, url, 'invite');
+  };
 
   /* Test hook: start from a given position (used for automated checks; doesn't affect normal play). */
   // v1.7: the phone layout loads after the game is set up (only with ?phone=1 on a phone; see the flag above)
@@ -3475,5 +3565,7 @@
   syncRewards(true);
   newGame();
   handleFriendLink();
+  handleInviteLink().then(() => claimInvite());
+  setTimeout(() => checkInviteNews(), 4000);
   refreshFriendDot();
 })();
