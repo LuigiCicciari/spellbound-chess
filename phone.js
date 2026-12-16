@@ -16,7 +16,7 @@
     friends: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14a6 6 0 0 1 3.5 6"/>',
     progress: '<path d="M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z"/>',
     leaders: '<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 6h3a3 3 0 0 1-3 4"/><path d="M7 6H4a3 3 0 0 0 3 4"/>',
-    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+    settings: '<circle cx="12" cy="12" r="3.2"/><path d="M10.3 2.5h3.4l.5 2.6 1.9.8 2.2-1.5 2.4 2.4-1.5 2.2.8 1.9 2.6.5v3.4l-2.6.5-.8 1.9 1.5 2.2-2.4 2.4-2.2-1.5-1.9.8-.5 2.6h-3.4l-.5-2.6-1.9-.8-2.2 1.5-2.4-2.4 1.5-2.2-.8-1.9-2.6-.5v-3.4l2.6-.5.8-1.9-1.5-2.2 2.4-2.4 2.2 1.5 1.9-.8z"/>',
     more: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
   };
   const svg = (name, size) => `<svg width="${size || 22}" height="${size || 22}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`;
@@ -202,7 +202,7 @@
   };
   scrim.onclick = () => closeSheet();
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) closeSheet(); });
-  function markTabs() { tabs.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === (open === 'progress' || open === 'leaders' || open === 'friends' ? open : 'play'); b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); }
+  function markTabs() { tabs.querySelectorAll('[data-tab]').forEach((b) => { const st = S(), on = b.dataset.tab === (open === 'progress' || open === 'leaders' || open === 'friends' ? open : st.puzzle && !st.lesson ? 'puzzle' : 'play'); b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); }
   markTabs();
   // sheets that close themselves: a game action, a new game, a puzzle or friend dialog taking over
   ['flipBtn', 'watchBtn', 'viewBtn', 'drawBtn', 'resignBtn'].forEach((id) => $(id) && $(id).addEventListener('click', () => { if (open === 'more') closeSheet(); }));
@@ -304,6 +304,7 @@
     play.setAttribute('aria-label', t === 'you' ? 'Play, your move' : t === 'them' ? 'Play, waiting for the other side' : t === 'over' ? 'Play, game over' : 'Play');
   }
   setInterval(syncTurn, 200); syncTurn();
+  setInterval(markTabs, 500);                         // v1.11.1: the Puzzle tab is lit while a puzzle is on
   // react to the status line at once, not on the next 200 ms tick (no flash of the big button or a stale marker)
   new MutationObserver(() => { sync(); syncTurn(); }).observe($('status'), { childList: true, characterData: true, subtree: true });
   // coming back to the board from a sheet or another tab: the status line pulses once so you see whose move it is

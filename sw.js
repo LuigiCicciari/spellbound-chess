@@ -45,12 +45,16 @@ async function staleWhileRevalidate(req, ev) {
   if (hit) { ev.waitUntil(fresh); return hit; }
   return (await fresh) || Response.error();
 }
+const SCOPE = new URL('./', self.location.href).pathname;
+const isGame = (url) => url.pathname === SCOPE || url.pathname === SCOPE + 'index.html';   // the game's own page, not privacy.html etc.
 async function page(req) {
+  const game = isGame(new URL(req.url));
   try {
-    const res = await Promise.race([fetch(req), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 6000))]);
-    if (res.ok) { const c = await caches.open(CACHE); await c.put(HOME, res.clone()); }
+    const res = await (game ? Promise.race([fetch(req), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 6000))]) : fetch(req));
+    if (game && res.ok && res.type === 'basic') { const c = await caches.open(CACHE); await c.put(HOME, res.clone()); }
     return res;
   } catch (err) {
+    if (!game) return (await caches.match(req)) || Response.error();
     return (await fromCache(HOME)) || (await caches.match(HOME)) || Response.error();
   }
 }
