@@ -3644,6 +3644,56 @@
     shareOut(`I'm playing Spellbound Chess, chess with spells and 3D armies. Pick a name, finish a game, and we both get runes:`, url, 'invite');
   };
 
+  /* ---------- v1.11.0 feels like an app: offline, home screen, connection notes ----------
+     sw.js keeps the game's files on the phone (not in an embed such as Tableau, and only on https or this computer). */
+  const inEmbed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+  const standalone = () => (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  if (standalone()) { document.documentElement.classList.add('standalone'); track('launch-homescreen'); }
+  if ('serviceWorker' in navigator && !inEmbed && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    const v = (window.SB_CONFIG && window.SB_CONFIG.appVersion) || '0';
+    navigator.serviceWorker.register('sw.js?v=' + encodeURIComponent(v)).then(() => navigator.serviceWorker.ready).then((reg) => {
+      // what this page loaded before the helper ran: save it for offline use (and the level 1-3 engine with its rules)
+      const here = location.origin + location.pathname.replace(/[^/]*$/, '');
+      const urls = performance.getEntriesByType('resource').map((e) => e.name).filter((u) => u.startsWith(location.origin) && !/[?&]check=/.test(u));
+      urls.push(location.origin + location.pathname, here + 'engine.worker.js?v=1.5.8', here + 'rules.js?v=1.5.8', here + 'engine.js?v=1.5.8',
+        here + 'manifest.webmanifest', here + 'icon-192.png', here + 'apple-touch-icon.png');
+      if (reg.active) reg.active.postMessage({ type: 'warm', urls: [...new Set(urls)] });
+    }).catch(() => { /* offline support is optional */ });
+  }
+  window.addEventListener('offline', () => toast("You're offline. Casual games against levels 1–3 still work; rated games, friends and the leaderboard come back with the connection.", 6000));
+  window.addEventListener('online', () => { toast('Back online.', 2500); try { syncRewards(); } catch (e) { /* ignore */ } });
+
+  // the home-screen tip: after your third finished game, on a phone, not already installed; "Not now" waits two weeks
+  const INSTALL_TIP = 'spellbound.installTip', GAMES_DONE = 'spellbound.gamesDone';
+  let installEvent = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; });
+  window.addEventListener('appinstalled', () => { track('installed'); $('installBar').hidden = true; store.set(INSTALL_TIP, { done: true }); });
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  function maybeInstallTip() {
+    if (inEmbed || standalone() || !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) return;
+    const t = store.get(INSTALL_TIP, {}) || {};
+    if (t.done || (t.later && Date.now() - t.later < 14 * 864e5)) return;
+    if ((store.get(GAMES_DONE, 0) || 0) < 3) return;
+    if (!installEvent && !isIOS) return;                   // nothing we can offer on this browser
+    $('installHow').textContent = installEvent ? 'Full screen, its own icon, and it works offline.'
+      : 'Tap the Share button, then “Add to Home Screen”. Full screen, its own icon, and it works offline.';
+    $('installBtn').hidden = !installEvent;
+    $('installBar').hidden = false; track('install-tip');
+  }
+  $('installBtn').onclick = async () => {
+    if (!installEvent) return;
+    installEvent.prompt();
+    const r = await installEvent.userChoice.catch(() => null);
+    installEvent = null; $('installBar').hidden = true;
+    store.set(INSTALL_TIP, r && r.outcome === 'accepted' ? { done: true } : { later: Date.now() });
+  };
+  $('installLater').onclick = () => { $('installBar').hidden = true; store.set(INSTALL_TIP, { later: Date.now() }); };
+  // count finished games; offer the tip once the result card is closed
+  new MutationObserver(() => {
+    if ($('resultOverlay').hidden) { if (gameOver && !watching) setTimeout(maybeInstallTip, 1200); }
+    else if (gameOver && !watching && !gameOver.counted) { gameOver.counted = true; store.set(GAMES_DONE, (store.get(GAMES_DONE, 0) || 0) + 1); }
+  }).observe($('resultOverlay'), { attributes: true, attributeFilter: ['hidden'] });
+
   /* Test hook: start from a given position (used for automated checks; doesn't affect normal play). */
   // v1.7: the phone layout loads after the game is set up (only with ?phone=1 on a phone; see the flag above)
   if (window.SBPhone) { const ps = document.createElement('script'); ps.src = 'phone.js?v=' + encodeURIComponent((window.SB_CONFIG && window.SB_CONFIG.appVersion) || ''); document.body.appendChild(ps); }

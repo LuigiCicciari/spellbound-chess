@@ -92,8 +92,21 @@
     },
   };
 
+  /* v1.11.0 haptics: a small buzz with the same moments as the sounds, on phones whose browser allows it (Android;
+     iPhone browsers don't let pages vibrate). Its own switch in Settings; off when the player prefers less motion. */
+  const BUZZ = { grind: 8, crack: 26, rumble: [30, 40, 45], thud: [12, 40, 12], chime: 16 };
+  const canBuzz = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+  let haptics = (() => { try { return localStorage.getItem('spellbound.haptics') !== 'off'; } catch (e) { return true; } })();
+  function buzz(name) {
+    if (!haptics || !canBuzz || !BUZZ[name]) return;
+    try { if (root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches) return; navigator.vibrate(BUZZ[name]); } catch (e) { /* optional */ }
+  }
+
   root.SBAudio = {
-    play(name, arg) { try { if (enabled && sounds[name]) sounds[name](arg); } catch (e) { /* sound is optional */ } },
+    play(name, arg) { try { if (enabled && sounds[name]) sounds[name](arg); } catch (e) { /* sound is optional */ } buzz(name); },
+    canHaptics: canBuzz,
+    getHaptics() { return haptics; },
+    setHaptics(v) { haptics = !!v; try { localStorage.setItem('spellbound.haptics', haptics ? 'on' : 'off'); } catch (e) { /* ignore */ } if (haptics) buzz('crack'); },
     setEnabled(v) { enabled = !!v; if (enabled) ensure(); },
     setLevel(v) { level = v === 'quiet' ? 'quiet' : v === 'off' ? 'off' : 'on'; enabled = level !== 'off'; if (enabled) ensure(); applyLevel(); },
     getLevel() { return level; },

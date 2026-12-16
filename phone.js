@@ -87,6 +87,14 @@
   const soundToggle = el('button', { type: 'button', class: 'btn', id: 'phSound' });
   soundToggle.onclick = () => { $('soundBtn').click(); syncSound(); };
   soundRow.append(soundToggle); setWrap.append(soundRow);
+  // v1.11.0: vibration, only where the phone's browser allows it
+  if (window.SBAudio && window.SBAudio.canHaptics) {
+    const hRow = el('div', { class: 'ph-setting-row' }, '<span>Vibration</span>');
+    const hToggle = el('button', { type: 'button', class: 'btn', id: 'phHaptics' });
+    const syncH = () => { const on = window.SBAudio.getHaptics(); hToggle.textContent = on ? 'On' : 'Off'; hToggle.setAttribute('aria-pressed', String(on)); };
+    hToggle.onclick = () => { window.SBAudio.setHaptics(!window.SBAudio.getHaptics()); syncH(); };
+    syncH(); hRow.append(hToggle); setWrap.append(hRow);
+  }
   setWrap.append(el('div', { class: 'small' }, 'Animations: how fast the pieces move. Close-ups: the camera moves in for captures. During a game you can also tap <b>Skip</b> to end a capture early.'));
   setBody.append(setWrap);
   function syncSound() { const on = $('soundBtn').getAttribute('aria-pressed') !== 'false'; soundToggle.textContent = on ? 'On' : 'Off'; soundToggle.setAttribute('aria-pressed', String(on)); }

@@ -915,3 +915,16 @@ html.phone-ui .lc-btns .btn { min-height: 44px; flex: 1; }
 html.phone-ui .lc-skip { min-height: 40px; }
 html.phone-ui .welcome-card .wc-learn { margin-top: 4px; font-size: 13px; }
 .welcome-card .wc-links [hidden] { display: none; }
+
+/* ---------- v1.11.0 add to home screen ---------- */
+.install-bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 30; width: min(520px, calc(100vw - 24px)); box-sizing: border-box;
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #23252D; border: 1px solid rgba(127, 184, 216, .5);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45); color: var(--text); font-size: 14px; }
+.install-bar[hidden] { display: none; }
+.ib-text { display: flex; flex-direction: column; gap: 3px; flex: 1; line-height: 1.35; }
+.ib-text span { color: var(--text-2); font-size: 13px; }
+.ib-btns { display: flex; gap: 8px; flex-direction: column; }
+.ib-btns .btn { min-height: 40px; }
+.ib-btns .btn[hidden] { display: none; }
+html.phone-ui .install-bar { bottom: auto; top: calc(60px + env(safe-area-inset-top, 0px)); }
+html.phone-ui .ib-btns .btn { min-height: 44px; }
