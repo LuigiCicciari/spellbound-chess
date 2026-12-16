@@ -171,6 +171,12 @@ New players learn about rated play in four places:
 - the Leaderboard shows **Not on the board yet? Pick a name, play Rated** to players without a name;
 - the New game sheet keeps its Casual / Rated switch.
 
+## Invites and sharing (v1.9.0)
+
+- **Invite a friend** (Friends): your link is the game's address with `?i=CODE`. A new player who arrives through it, or through one of your friend-challenge links, picks a name and finishes a first real game (a counted rated game, or a friend game of 20+ half-moves): you both get **100 runes**. The inviter's reward is limited to 10 a month; "new" means named in the last 48 hours with no game finished. The server decides everything (`supabase-update-v1.9.0.sql`): the runes go into the balance and the reward ledger once per person per invite, from triggers that can never stop a game from saving. Settings live in `reward_config` (invite_runes, invite_monthly_cap, invite_new_hours, invite_friend_plies).
+- **Share**: the daily puzzle's result and a win ("I beat Level 4, Archmage, in 23 moves") share with your invite link; on a phone through the share sheet, elsewhere copied.
+- Without the database update the invite box stays hidden and shares use the plain address. Undo: `supabase-rollback-v1.9.0.sql` (keeps runes already given and their ledger rows). Checks: `supabase-verify-v1.9.0.sql`.
+
 ## Friends (v1.8.1)
 
 - On a phone, Friends slides up like the other tabs (the friend window's contents live in the sheet). On a desktop the "Play a friend" window is unchanged apart from the new list.
