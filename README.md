@@ -171,6 +171,12 @@ New players learn about rated play in four places:
 - the Leaderboard shows **Not on the board yet? Pick a name, play Rated** to players without a name;
 - the New game sheet keeps its Casual / Rated switch.
 
+## Feels like an app (v1.11.0)
+
+- **Offline**: `sw.js` keeps the game's files on the phone. With no connection the game still opens and plays Casual games against levels 1–3 (levels 4–7 too once Stockfish has been used online). The page itself is always fetched fresh when online, versioned files (`?v=`) are kept until the next version, and the old copy is removed when a new version takes over. Server calls (leaderboard, friends, rewards) are never cached. Not used inside embeds (Tableau). Losing and regaining the connection is announced.
+- **Home screen**: after your third finished game on a phone, a tip offers "Add Spellbound to your home screen" (Android: the browser's own install; iPhone: the Share steps). "Not now" waits two weeks; once installed it never shows. Manifest and icons as before.
+- **Vibration**: a small buzz on moves, captures, checks and wrong moves, where the phone's browser allows it (Android; iPhone browsers don't). Settings → Vibration On/Off. Off with "reduce motion".
+
 ## Tutorial (v1.10.0)
 
 For people who don't play chess: eight short lessons on the real board (pawns, pawn captures, rook, bishop, knight, queen, check, checkmate). You play White; each lesson asks for one move, explains a wrong one without playing it, and has **Show me** (an arrow). The coach card sits beside the board, or under it on a phone, so it never covers a square. Finishing gives 25 runes once, then **Play Level 1**. Opened from the welcome card ("📖 Learn" on a phone) and from How to play. Lessons don't count toward quests or the leaderboard.
