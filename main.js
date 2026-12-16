@@ -299,8 +299,8 @@
     $('takebackBtn').disabled = !casualTurn || game.sanHistory.length < (playerColor === 'w' ? 2 : 3);
     $('sfHintBtn').disabled = !casualTurn;
     const live = !watching && (phase === 'player' || phase === 'engine');
-    $('drawBtn').disabled = !!puzzle || !live || game.sanHistory.length < 2;
-    $('resignBtn').disabled = !!puzzle || watching || !['player', 'engine', 'animating'].includes(phase) || (game.sanHistory.length < 1 && !(friend && friend.status === 'active'));
+    $('drawBtn').disabled = !!puzzle || !!lesson || !live || game.sanHistory.length < 2;
+    $('resignBtn').disabled = !!puzzle || !!lesson || watching || !['player', 'engine', 'animating'].includes(phase) || (game.sanHistory.length < 1 && !(friend && friend.status === 'active'));
   }
 
   /* ---------- game flow ---------- */
@@ -395,13 +395,14 @@
     phase = 'animating'; selected = null; updateButtons(); R.showArrow(-1);
     R.mark({ lastMove: null });
     const byPlayer = !watching && colorOf(played.piece) === playerColor;
-    if (byPlayer) moveQuests(played);                  // v1.4.0: quests count your captures, checks, castling, promotions
+    if (byPlayer && !lesson) moveQuests(played);       // v1.4.0: quests count your captures, checks, castling, promotions (not in the tutorial)
     const danger = byPlayer && game.attacked(played.to, game.turn);
     if (!watching) setStatus(`${byPlayer ? 'You play' : (friend ? friend.opp + ' plays' : 'Stones play')} ${played.san}…`); // no stale "Hint · Your move" while pieces move
     if (token === gameToken) await R.animateMove(played, { hesitate: danger, celebrate: true });
     if (token !== gameToken) return true;
     lastMove = { from: played.from, to: played.to };
     syncBoard(false);
+    if (lesson) { await lessonAfterMove(played, token); updateButtons(); return true; }
     if (puzzle) { await puzzleAfterMove(played, byPlayer, token); updateButtons(); return true; }
     if (friend) {                                       // v1.2.0: your move is saved on the server before anything else happens
       if (byPlayer && !(await friendSendMove(played, token))) return true;
@@ -728,6 +729,7 @@
     const token = gameToken;
     if (options[0].promotion) { promotion = await pickPromotion(); if (!promotion) { if (phase === 'player') clearSelection(); return true; } }
     if (token !== gameToken || phase !== 'player') return true;
+    if (lesson) { await lessonTry({ from, to, promotion }, token); return true; }
     if (puzzle) { await puzzleTry({ from, to, promotion }, token); return true; }
     if (!(await stalemateOk({ from, to, promotion }, token))) { if (phase === 'player') clearSelection(); return true; }
     await playMove({ from, to, promotion });
@@ -850,6 +852,7 @@
     game.undo();
     inp.value = '';
     const spec = { from: probe.from, to: probe.to, promotion: probe.promotion };
+    if (lesson) { await lessonTry(spec, gameToken); return; }
     if (puzzle) { await puzzleTry(spec, gameToken); return; }
     if (!(await stalemateOk(spec, gameToken))) return;
     await playMove(spec);
@@ -965,7 +968,7 @@
     c.innerHTML = `<div class="wc-title">Stone armies that really fight</div>
       <div class="wc-sub">You lead the pale army. Tap a piece, then a glowing square.</div>
       <button type="button" class="btn primary wc-play">Play</button>
-      <div class="wc-links"><button type="button" class="link wc-puzzle">🧩 ${window.SBPhone ? 'Puzzle' : "Today's puzzle"}</button><button type="button" class="link wc-watch">▶ ${window.SBPhone ? 'Watch' : 'Watch a battle'}</button>${!profile.handle && window.SBLadder.isLiveConfigured() ? '<button type="button" class="link wc-rated">🏆 Play rated</button>' : ''}</div>
+      <div class="wc-links"><button type="button" class="link wc-puzzle">🧩 ${window.SBPhone ? 'Puzzle' : "Today's puzzle"}</button>${window.SBPhone && !store.get('spellbound.tutorialDone', false) ? '<button type="button" class="link wc-learn">📖 Learn</button>' : ''}<button type="button" class="link wc-watch"${window.SBPhone && !store.get('spellbound.tutorialDone', false) ? ' hidden' : ''}>▶ ${window.SBPhone ? 'Watch' : 'Watch a battle'}</button>${!profile.handle && window.SBLadder.isLiveConfigured() ? '<button type="button" class="link wc-rated">🏆 Play rated</button>' : ''}</div>${window.SBPhone || store.get('spellbound.tutorialDone', false) ? '' : '<button type="button" class="link wc-learn">📖 New to chess? Learn in 2 minutes</button>'}
       <div class="wc-small">Casual practice with undo and hints. No sign-up. Pick a name any time to play Rated and climb the leaderboard.</div>`;
     const bw = document.querySelector('.board-wrap');
     // the board stays clear: phones put the card under the board; wider screens use the side column, which waits
@@ -974,6 +977,7 @@
     c.querySelector('.wc-play').onclick = () => { track('welcome-play'); endWelcome(); };
     c.querySelector('.wc-puzzle').onclick = () => { track('welcome-puzzle'); endWelcome(); $('puzzleBtn').click(); };
     c.querySelector('.wc-watch').onclick = () => { track('welcome-watch'); endWelcome(); $('watchBtn').click(); };
+    const wl = c.querySelector('.wc-learn'); if (wl) wl.onclick = () => startTutorial('welcome');
     const wr = c.querySelector('.wc-rated'); if (wr) wr.onclick = async () => { if (await joinRated('welcome')) endWelcome(); };
     setTimeout(() => c.querySelector('.wc-play').focus({ preventScroll: true }), 50);
   }
@@ -2084,6 +2088,7 @@
   function updatePuzzleDot() { const h = puzzleHistory()[puzzleDay()]; $('puzzleDot').hidden = !!(h && (h.solved !== undefined)); }
 
   function endPuzzle() {
+    endLesson();
     if (!puzzle) return;
     clearInterval(puzzleTimer); puzzleTimer = null;
     puzzle = null; $('puzzleBar').hidden = true; $('puzzleOverlay').hidden = true; $('puzzleHint').hidden = true;
@@ -2162,6 +2167,137 @@
     if (token !== gameToken || !puzzle) return;
     await playMove(fromUci(e.setup));
   }
+
+  /* ---------- v1.10.0 the tutorial: eight short lessons on the real board, for people who don't play chess ----------
+     You always play White. Each lesson sets up a few pieces and asks for one move; a wrong move is explained and
+     nothing is played. The stones don't answer, quests and the leaderboard aren't touched. */
+  const LESSONS = [
+    { t: 'Pawns', fen: '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1', goal: { from: 'e2' }, show: 'e2e4',
+      say: 'Tap the pawn, then a glowing square. Pawns move straight ahead: one square, or two on their very first move.',
+      done: "That's it! Pawns only ever move forward." },
+    { t: 'Pawns capture diagonally', fen: '4k3/8/8/8/3p4/4P3/8/4K3 w - - 0 1', goal: { to: 'd4' }, show: 'e3d4',
+      say: 'To take an enemy piece, a pawn steps one square diagonally forward. Capture the dark pawn.',
+      done: 'Captured! A captured piece leaves the board.' },
+    { t: 'The rook', fen: '4k3/8/8/8/R5n1/8/8/4K3 w - - 0 1', goal: { to: 'g4' }, show: 'a4g4',
+      say: 'Rooks slide any distance in a straight line: up, down or sideways. Capture the knight.',
+      done: 'Rooks are strongest on open lines.' },
+    { t: 'The bishop', fen: '4k3/8/8/6p1/8/8/3B4/4K3 w - - 0 1', goal: { to: 'g5' }, show: 'd2g5',
+      say: 'Bishops slide diagonally, any distance. Capture the pawn.',
+      done: 'Each bishop stays on its own colour of square forever.' },
+    { t: 'The knight', fen: '4k3/8/8/8/3r4/3PPP2/4N3/4K3 w - - 0 1', goal: { to: 'd4' }, show: 'e2d4',
+      say: 'Knights move in an L: two squares one way, then one to the side. They are the only piece that can jump over others. Capture the rook.',
+      done: 'Knights are tricky: always look where they can jump.' },
+    { t: 'The queen', fen: '4k3/8/8/7n/8/8/8/3QK3 w - - 0 1', goal: { to: 'h5' }, show: 'd1h5',
+      say: 'The queen moves like a rook and a bishop together, any distance. She is your strongest piece. Capture the knight.',
+      done: 'Keep her safe: losing your queen is a big blow.' },
+    { t: 'Check', fen: '4k3/8/8/8/8/8/8/r3K3 w - - 0 1', goal: { any: true }, show: 'e1e2',
+      say: 'The dark rook attacks your king: that is check. You must get out of it. The king moves one square in any direction: step to a safe square.',
+      done: 'Safe! Your king may never stay in check or step into it.' },
+    { t: 'Checkmate', fen: '6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1', goal: { mate: true }, show: 'a1a8',
+      say: 'Check the king so that it cannot escape, and you win: that is checkmate. The dark king is trapped behind its pawns. Find the checkmate.',
+      done: 'Checkmate! That is how you win a game of chess.' },
+  ];
+  const TUTORIAL_DONE = 'spellbound.tutorialDone';
+  let lesson = null;
+  function startTutorial(from) {
+    track('tutorial-start-' + (from || 'menu'));
+    endPuzzle();
+    if (friend) { friend = null; mode = settings.mode; }
+    if (reviewState) endReview(false);
+    if (welcomeOn) endWelcome();
+    ['resultOverlay', 'helpOverlay', 'reportOverlay', 'puzzleOverlay'].forEach((id) => { $(id).hidden = true; });
+    lesson = { i: 0, done: false };
+    document.body.classList.add('in-lesson');
+    // the coach sits where the welcome card does: beside the board, or under it on a narrow screen
+    const card = $('lessonCard'), bw = document.querySelector('.board-wrap');
+    if (window.matchMedia('(max-width: 900px)').matches) { card.classList.remove('in-side'); bw.after(card); }
+    else { card.classList.add('in-side'); $('sidePanel').prepend(card); }
+    showLesson(0);
+  }
+  function showLesson(i) {
+    const L = LESSONS[i];
+    reportToken++; gameToken++;
+    R.setThinking('w', false); R.setThinking('b', false); R.showArrow(-1);
+    watching = false; clock = null; showClocks(false);
+    game = new Game(L.fen); lastMove = null; gameOver = null; selected = null; savedThisGame = true; unrated = true;
+    playerColor = 'w'; R.setOrientation('w', game.board); syncBoard();
+    lesson.i = i; lesson.done = false;
+    $('lessonStep').textContent = `${i + 1} of ${LESSONS.length}`;
+    $('lessonTitle').textContent = L.t; $('lessonText').textContent = L.say;
+    $('lessonShow').hidden = false; $('lessonNext').hidden = true; $('lessonClose').hidden = true; $('lessonSkip').hidden = false;
+    $('lessonCard').hidden = false; $('lessonCard').classList.remove('lc-good', 'lc-final');
+    phase = 'player'; updateButtons();
+    setStatus(`Tutorial · ${L.t}`);
+  }
+  function lessonOk(L, tried, mates) {
+    const u = toUci(tried);                               // squares are numbers inside the game; goals are names like e2
+    if (L.goal.mate) return mates;
+    if (L.goal.from) return u.slice(0, 2) === L.goal.from;
+    if (L.goal.to) return u.slice(2, 4) === L.goal.to;
+    return true;
+  }
+  async function lessonTry(spec, token) {
+    const l = lesson; if (!l || l.done || phase !== 'player') return;
+    const L = LESSONS[l.i];
+    const tried = game.move(spec); if (!tried) return;
+    const st = game.status(), mates = !!st && st.reason === 'checkmate';
+    game.undo();
+    if (lessonOk(L, tried, mates)) { R.showArrow(-1); await playMove(spec); return; }
+    clearSelection(); window.SBAudio.play('thud'); if (R.shake) R.shake(spec.from);
+    const why = L.goal.mate ? 'That move is legal, but the king can still escape. Look for a check it can’t get out of.'
+      : L.goal.from ? 'Move the pawn this time.' : L.goal.to ? `Not quite. Aim for the piece to capture. Stuck? Tap Show me.` : 'Try another square.';
+    $('lessonText').textContent = why;
+    showBanner('Not quite. Try again', 1600);
+  }
+  async function lessonAfterMove(played, token) {
+    const l = lesson; if (!l) return;
+    const L = LESSONS[l.i];
+    l.done = true; phase = 'idle';
+    const st = game.status();
+    if (st && st.reason === 'checkmate') { const loser = game.turn; if (R.setAlert) R.setAlert('mate', 'w'); await (R.surrender || R.topple)(game.kingSquare(loser)); }
+    else window.SBAudio.play('chime');
+    if (token !== gameToken || lesson !== l) return;
+    $('lessonCard').classList.add('lc-good');
+    $('lessonText').textContent = '✓ ' + L.done;
+    $('lessonShow').hidden = true;
+    if (l.i < LESSONS.length - 1) { $('lessonNext').hidden = false; $('lessonNext').textContent = 'Next lesson'; $('lessonNext').focus({ preventScroll: true }); }
+    else finishTutorial();
+  }
+  function finishTutorial() {
+    track('tutorial-done');
+    const first = !store.get(TUTORIAL_DONE, false);
+    store.set(TUTORIAL_DONE, true);
+    if (first) addRunes(25, 'tutorial');
+    setTimeout(() => {
+      if (!lesson) return;
+      $('lessonCard').classList.add('lc-final');
+      $('lessonStep').textContent = `${LESSONS.length} of ${LESSONS.length} ✓`; $('lessonSkip').hidden = true;
+      $('lessonTitle').textContent = "You're ready!";
+      $('lessonText').textContent = 'You know how every piece moves.' + (first ? ' +25 runes for finishing.' : '')
+        + ' Castling, promotion and the other special moves are in How to play (?). Level 1, Apprentice, is a gentle first opponent.';
+      $('lessonNext').hidden = false; $('lessonNext').textContent = 'Play Level 1'; $('lessonClose').hidden = false;
+      $('lessonNext').focus({ preventScroll: true });
+    }, 1400);
+  }
+  function endLesson() {
+    if (!lesson) return;
+    lesson = null; $('lessonCard').hidden = true; R.showArrow(-1);
+    document.body.classList.remove('in-lesson');
+  }
+  $('lessonShow').onclick = () => {
+    const L = lesson && LESSONS[lesson.i]; if (!L) return;
+    const m = fromUci(L.show); R.showArrow(m.from, m.to);
+    $('lessonText').textContent = L.say + ' Follow the arrow.';
+  };
+  $('lessonNext').onclick = () => {
+    if (!lesson) return;
+    if (lesson.i < LESSONS.length - 1 && lesson.done && !$('lessonCard').classList.contains('lc-final')) { showLesson(lesson.i + 1); return; }
+    endLesson();                                           // the last card: Level 1, as White, Casual
+    $('level').value = '1'; $('color').value = 'w'; settings.level = 1; settings.color = 'w'; settings.mode = 'casual'; saveSettings(); newGame();
+  };
+  $('lessonClose').onclick = () => { endLesson(); newGame(); };
+  $('lessonSkip').onclick = () => { track('tutorial-skip-' + (lesson ? lesson.i + 1 : 0)); endLesson(); newGame(); };
+  $('helpLearn').onclick = () => startTutorial('help');
 
   /* called by playMove after every move while a puzzle is on */
   async function puzzleAfterMove(played, byPlayer, token) {
@@ -3513,7 +3649,7 @@
   if (window.SBPhone) { const ps = document.createElement('script'); ps.src = 'phone.js?v=' + encodeURIComponent((window.SB_CONFIG && window.SB_CONFIG.appVersion) || ''); document.body.appendChild(ps); }
   /* v1.7: what the phone layout needs to know, read-only (phone.js asks a few times a second) */
   window.SBState = () => ({ phase, moves: game.sanHistory.length, over: !!gameOver, result: gameOver ? gameOver.res : null,
-    mode, rated: rated(), friend: !!friend, puzzle: !!puzzle, watching, review: !!reviewState, level, welcome: welcomeOn,
+    mode, rated: rated(), friend: !!friend, puzzle: !!puzzle || !!lesson, lesson: !!lesson, watching, review: !!reviewState, level, welcome: welcomeOn,
     resultOpen: !$('resultOverlay').hidden, nextStep: !$('nextStep').hidden ? $('nextStepBtn').textContent : '',
     again: $('againBtn').hidden ? '' : $('againBtn').textContent });
   window.SBHurry = () => { if (R && R.hurry) R.hurry(); };
