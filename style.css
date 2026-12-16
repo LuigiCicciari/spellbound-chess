@@ -882,3 +882,36 @@ html.phone-ui #ph-friends .invite-row .btn { min-height: 44px; }
 html.phone-ui #ph-friends .invite-head { font-size: 15px; }
 .wc-invite { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: rgba(232, 198, 106, .12); border: 1px solid rgba(232, 198, 106, .4); font-size: 14px; }
 html.phone-ui .welcome-card .wc-invite { font-size: 13px; padding: 6px 8px; }
+
+/* ---------- v1.10.0 tutorial: a coach card where the welcome card goes (beside the board, or under it on a phone) ---------- */
+.lesson-card { position: relative; z-index: 1; margin: 12px 4px 0; padding: 14px 18px 16px; border-radius: 12px; background: rgba(22, 23, 29, .94);
+  border: 1px solid rgba(127, 184, 216, .45); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); color: var(--text); }
+.lesson-card.in-side { margin-top: 0; }
+.lesson-card[hidden] { display: none; }
+.lesson-card.lc-good { border-color: rgba(127, 184, 216, .9); }
+.lesson-card.lc-final { border-color: rgba(232, 198, 106, .8); }
+.lc-top { display: flex; align-items: baseline; gap: 10px; }
+.lc-step { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); white-space: nowrap; }
+.lc-skip { margin-left: auto; font-size: 13px; min-height: 32px; }
+.lc-title { font-family: 'Cinzel', serif; font-size: 21px; color: #ECE8DF; }
+.lc-text { font-size: 15px; line-height: 1.45; }
+.lc-btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.lc-btns .btn { min-height: 40px; }
+.lc-btns .btn[hidden] { display: none; }
+body.in-lesson .side > :not(.lesson-card) { display: none; }       /* the side column holds only the coach */
+body.in-lesson .cam-reset, body.in-lesson #puzzleBar { visibility: hidden; }
+.welcome-card .wc-learn { display: block; margin: 8px auto 0; font-size: 14px; }
+html.phone-ui body.in-lesson .ph-bar, html.phone-ui body.in-lesson .ph-main, html.phone-ui body.in-lesson .statusline { display: none; }
+html.phone-ui .lesson-card { margin: 6px 12px 0; padding: 10px 14px 12px; }
+html.phone-ui .lc-title { font-size: 17px; }
+html.phone-ui .lesson-card { padding: 8px 12px 10px; }
+.lc-text { margin-top: 4px; }
+/* the board gives up the room the coach needs (portrait phones), and the material count stays out of the lessons */
+@media (orientation: portrait) { html.phone-ui.ph-3d body.in-lesson .board-wrap, html.phone-ui body.in-lesson .board-wrap { flex: 1 1 auto; height: auto; min-height: 0; } }
+body.in-lesson .tray, body.in-lesson .trays { visibility: hidden; }
+html.phone-ui .lc-text { font-size: 15px; line-height: 1.35; }
+html.phone-ui .lc-btns { margin-top: 8px; }
+html.phone-ui .lc-btns .btn { min-height: 44px; flex: 1; }
+html.phone-ui .lc-skip { min-height: 40px; }
+html.phone-ui .welcome-card .wc-learn { margin-top: 4px; font-size: 13px; }
+.welcome-card .wc-links [hidden] { display: none; }

@@ -31,7 +31,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.9.0">
+  <link rel="stylesheet" href="style.css?v=1.10.0">
 </head>
 <body>
   <div class="app" id="app">
@@ -60,6 +60,11 @@
         <div class="tray" id="trayTop" aria-label="Pieces taken"></div>
         <div class="board-wrap">
           <div class="board-banner" id="boardBanner" role="status" hidden></div>
+          <div class="lesson-card" id="lessonCard" role="region" aria-label="Tutorial" hidden>
+            <div class="lc-top"><span class="lc-title" id="lessonTitle"></span><span class="lc-step" id="lessonStep"></span><button type="button" class="link lc-skip" id="lessonSkip">Skip</button></div>
+            <div class="lc-text" id="lessonText" aria-live="polite"></div>
+            <div class="lc-btns"><button type="button" class="btn" id="lessonShow">Show me</button><button type="button" class="btn primary" id="lessonNext" hidden>Next</button><button type="button" class="btn" id="lessonClose" hidden>Close</button></div>
+          </div>
           <div id="board3d" class="board board3d" hidden></div>
           <svg id="board" class="board" role="img" aria-label="Chess board"></svg>
           <div class="piece-tip" id="pieceTip" hidden></div>
@@ -379,6 +384,7 @@
           <li>Start in <b>Casual</b>: undo, hints and danger warnings. Switch to <b>Rated</b> when you want to climb the leaderboard.</li>
           <li>Try today's <b>🧩 puzzle</b>: one position a day, the same for everyone.</li>
         </ul>
+        <p><button class="btn primary" type="button" id="helpLearn">📖 New to chess? 2-minute tutorial</button></p>
         <p class="small"><button class="link" type="button" id="helpMore">Show the full guide</button> (also under <b>?</b> any time)</p>
       </div>
       <ul id="helpFull">
@@ -440,25 +446,25 @@
   <div class="toast" id="toast" role="status" hidden></div>
   <div class="update-bar" id="updateBar" role="status" hidden>A new version of Spellbound Chess is ready. <button class="btn primary" id="updateBtn">Reload</button><button class="btn" id="updateLater" aria-label="Not now">Later</button></div>
 
-  <script src="config.js?v=1.9.0"></script>
-  <script src="rules.js?v=1.9.0"></script>
-  <script src="openings.js?v=1.9.0"></script>
-  <script src="engine.js?v=1.9.0"></script>
-  <script src="audio.js?v=1.9.0"></script>
-  <script src="render.js?v=1.9.0"></script>
-  <script src="account.js?v=1.9.0"></script>
-  <script src="ladder.js?v=1.9.0"></script>
-  <script src="sf.js?v=1.9.0"></script>
+  <script src="config.js?v=1.10.0"></script>
+  <script src="rules.js?v=1.10.0"></script>
+  <script src="openings.js?v=1.10.0"></script>
+  <script src="engine.js?v=1.10.0"></script>
+  <script src="audio.js?v=1.10.0"></script>
+  <script src="render.js?v=1.10.0"></script>
+  <script src="account.js?v=1.10.0"></script>
+  <script src="ladder.js?v=1.10.0"></script>
+  <script src="sf.js?v=1.10.0"></script>
   <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js?v=0.170.0" } }</script>
   <script type="module">
     // Load the 3D board if the browser can; otherwise the flat board is used.
     try {
       // one retry with a fresh address: right after an update the web host can briefly answer with an error page
       const load = (u) => Promise.race([import(u), new Promise((_, no) => setTimeout(() => no(new Error('the 3D files took too long to load')), 15000))]);
-      try { await load('./render3d.js?v=1.9.0'); }
-      catch (e1) { await new Promise((r) => setTimeout(r, 1500)); await load('./render3d.js?v=1.9.0&retry=' + Date.now()); }
+      try { await load('./render3d.js?v=1.10.0'); }
+      catch (e1) { await new Promise((r) => setTimeout(r, 1500)); await load('./render3d.js?v=1.10.0&retry=' + Date.now()); }
     } catch (e) { window.SB3DError = (e && e.message) || String(e); console.warn('Spellbound Chess: 3D board unavailable, using the flat board.', e); }
-    const s = document.createElement('script'); s.src = 'main.js?v=1.9.0'; document.body.appendChild(s);
+    const s = document.createElement('script'); s.src = 'main.js?v=1.10.0'; document.body.appendChild(s);
   </script>
   <!-- Anonymous visit counter (GoatCounter: no cookies, no personal data, no consent banner needed). -->
   <script data-goatcounter="https://spellbound.goatcounter.com/count" data-goatcounter-settings='{"allow_frame": true}' async src="https://gc.zgo.at/count.js"></script>

@@ -171,6 +171,10 @@ New players learn about rated play in four places:
 - the Leaderboard shows **Not on the board yet? Pick a name, play Rated** to players without a name;
 - the New game sheet keeps its Casual / Rated switch.
 
+## Tutorial (v1.10.0)
+
+For people who don't play chess: eight short lessons on the real board (pawns, pawn captures, rook, bishop, knight, queen, check, checkmate). You play White; each lesson asks for one move, explains a wrong one without playing it, and has **Show me** (an arrow). The coach card sits beside the board, or under it on a phone, so it never covers a square. Finishing gives 25 runes once, then **Play Level 1**. Opened from the welcome card ("📖 Learn" on a phone) and from How to play. Lessons don't count toward quests or the leaderboard.
+
 ## Invites and sharing (v1.9.0)
 
 - **Invite a friend** (Friends): your link is the game's address with `?i=CODE`. A new player who arrives through it, or through one of your friend-challenge links, picks a name and finishes a first real game (a counted rated game, or a friend game of 20+ half-moves): you both get **100 runes**. The inviter's reward is limited to 10 a month; "new" means named in the last 48 hours with no game finished. The server decides everything (`supabase-update-v1.9.0.sql`): the runes go into the balance and the reward ledger once per person per invite, from triggers that can never stop a game from saving. Settings live in `reward_config` (invite_runes, invite_monthly_cap, invite_new_hours, invite_friend_plies).
