@@ -67,6 +67,9 @@ await shot(device, 'b_play');
 await screen('b_screen');
 await sleep(6000); await screen('b_screen_later');
 console.log('after Play', JSON.stringify(await diag()));
+const boardLit = (name) => { try { return Number(execSync(`python3 -c "from PIL import Image; im=Image.open('/tmp/${name}.png').convert('L'); w,h=im.size; box=im.crop((int(w*0.1),int(h*0.15),int(w*0.9),int(h*0.55))); px=list(box.getdata()); print(round(100*sum(1 for p in px if p>60)/len(px)))"`).toString().trim()); } catch (e) { return -1; } };
+const lit = boardLit('b_screen_later');
+check('2b after tapping Play on the welcome card, the 3D board is on screen (not black)', lit >= 15, { litPercent: lit });
 console.log('on top after Play', JSON.stringify(await page.evaluate(() => {
   const pts = [[200, 150], [200, 350], [100, 520], [300, 520], [50, 640]];
   const desc = (e) => e ? (e.tagName + (e.id ? '#' + e.id : '') + (e.className && e.className.toString() ? '.' + e.className.toString().split(' ').slice(0, 3).join('.') : '')) : null;
@@ -74,18 +77,10 @@ console.log('on top after Play', JSON.stringify(await page.evaluate(() => {
   const chain = []; for (let e = c; e; e = e.parentElement) { const s = getComputedStyle(e); if (s.opacity !== '1' || s.visibility !== 'visible' || s.transform !== 'none' || s.filter !== 'none' || s.overflow !== 'visible' || s.contain !== 'none') chain.push([desc(e), s.opacity, s.visibility, s.transform.slice(0, 40), s.filter, s.overflow, s.contain]); }
   return { top: pts.map(([x, y]) => [x, y, desc(document.elementFromPoint(x, y))]), canvasRect: [r.left, r.top, r.width, r.height].map(Math.round), opacity: cs.opacity, vis: cs.visibility, chain, scroll: [scrollX, scrollY], body: document.body.className };
 })));
-// experiment: does a forced repaint of the board's layer bring it back? (tells a screen-refresh glitch from a game problem)
-await page.evaluate(() => { const c = document.querySelector('#board3d canvas') || document.querySelector('canvas'); c.style.transform = 'translateZ(0)'; });
-await sleep(2500); await screen('b_forced');
-await page.evaluate(() => { const c = document.querySelector('#board3d canvas') || document.querySelector('canvas'); c.style.transform = ''; });
 // and: tap a pawn the normal way (a real touch on the screen) to see the board respond
 const box = await page.evaluate(() => { const c = document.querySelector('#board3d canvas'); const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, devicePixelRatio]; });
 adb(`shell input tap ${Math.round((box[0] + box[2] * 0.56) * box[4])} ${Math.round((box[1] + box[3] * 0.80) * box[4])}`); await sleep(2500);
 await screen('b_tapped');
-// experiment: start straight in a game (no welcome card) and look at the board
-await page.evaluate(() => { localStorage.setItem('spellbound.settings', JSON.stringify({ seenHelp: true, level: 1, speed: 'fast', mode: 'casual' })); location.reload(); });
-await sleep(12000); await screen('f_direct');
-await sleep(5000); await screen('f_direct_later');
 
 const fps = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(Math.round(n / 2)); }; requestAnimationFrame(f); }));
 console.log('frames per second on the emulator (software graphics):', fps);
@@ -119,16 +114,6 @@ const still = await page.evaluate(() => !!document.querySelector('canvas')).catc
 check('5b opening it again comes back to the same game (not restarted)', still);
 await shot(device, 'e_resume');
 check('6 no errors in the game', errors.length === 0, errors.slice(0, 5));
-// experiment: the same first visit + Play in the emulator's own Chrome, on the live website (app wrapper vs emulator graphics)
-try {
-  const ctx = await device.launchBrowser();
-  const cp = await ctx.newPage();
-  await cp.goto('https://luigicicciari.github.io/spellbound-chess/?emu=' + Date.now(), { timeout: 60000 });
-  await sleep(15000); await screen('g_chrome_welcome');
-  await cp.evaluate(() => { const b = document.querySelector('.wc-play'); if (b) b.click(); });
-  await sleep(8000); await screen('g_chrome_after_play');
-  await ctx.close();
-} catch (e) { console.log('chrome experiment failed', String(e).slice(0, 300)); }
 console.log(`${RES.filter(Boolean).length} of ${RES.length} passed`);
 await device.close();
 process.exit(RES.every(Boolean) ? 0 : 1);

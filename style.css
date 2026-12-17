@@ -985,3 +985,6 @@ html.polish .rating-card.no-games .name-invite:not([hidden]) { display: block; }
 html.phone-ui .flip-label { display: inline; }
 /* desktop panel: "New game" fits on one line (it was breaking in two beside Draw?, Resign and ⇅) */
 html:not(.phone-ui) .controls #newBtn { flex: 1.3; white-space: nowrap; padding-left: 8px; padding-right: 8px; }
+/* phones: the welcome card sits under the board, not over it, so its background blur did nothing, and removing a
+   blurred layer when Play is tapped left the 3D board black in Android's web view (app, emulator). No blur there. */
+html.phone-ui .welcome-card.below { backdrop-filter: none; -webkit-backdrop-filter: none; }
