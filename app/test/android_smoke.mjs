@@ -10,6 +10,13 @@ const check = (n, ok, info = '') => { RES.push(!!ok); console.log((ok ? 'PASS ' 
 const adb = (c) => execSync('adb ' + c, { encoding: 'utf8' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let page;
+async function screen(name) {                 // the real phone screen (status bar, 3D board and all), shrunk to 360 px wide
+  try {
+    execSync(`adb exec-out screencap -p > /tmp/${name}.png`, { shell: '/bin/bash' });
+    execSync(`python3 -c "from PIL import Image; im=Image.open('/tmp/${name}.png').convert('RGB'); im.resize((360, round(im.height*360/im.width))).save('/tmp/${name}.jpg', quality=62)"`);
+    console.log(`SHOT-BEGIN ${name}`); console.log(readFileSync(`/tmp/${name}.jpg`).toString('base64')); console.log(`SHOT-END ${name}`);
+  } catch (e) { console.log('screen capture failed', name, String(e).slice(0, 300)); }
+}
 async function shot(device, name) {
   try {
     await page.screenshot({ path: `/tmp/${name}.jpg`, type: 'jpeg', quality: 60, scale: 'css' });
@@ -36,6 +43,11 @@ check('1 the app opens the game, knows it is the Android app, and uses the phone
 check('1b no service worker in the app (files are already on the phone)', st.sw, st);
 check('1c native haptics are available', st.haptics && st.hapticsPlugin, st);
 await shot(device, 'a_start');
+await screen('a_screen');
+const gl = await page.evaluate(() => { const c = document.createElement('canvas'); const g = c.getContext('webgl2') || c.getContext('webgl'); const d = g && g.getExtension('WEBGL_debug_renderer_info');
+  return { webgl: !!g, renderer: g ? g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER) : null, board3d: !document.getElementById('board3d').hidden, err: window.SB3DError || null }; });
+console.log('gl', JSON.stringify(gl));
+check('1d the 3D board is running (WebGL)', gl.webgl && gl.board3d && !gl.err, gl);
 // Stockfish: the engine file and its WebAssembly load from inside the app
 const sf = await page.evaluate(async () => {
   const s = [...document.scripts].map((x) => x.src).join(' ');
@@ -48,6 +60,7 @@ await page.evaluate(() => { const b = document.querySelector('.wc-play'); if (b)
 await sleep(1500);
 const moved = await page.evaluate(async () => { const S = window.SBState && window.SBState(); return S ? S.phase || 'ok' : 'no state'; });
 await shot(device, 'b_play');
+await screen('b_screen');
 // Back button: open the Progress sheet, Back closes it
 await page.click('#phTabs [data-tab=progress]'); await sleep(900);
 const openBefore = await page.evaluate(() => window.SBNative.somethingOpen());

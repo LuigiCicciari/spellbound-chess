@@ -31,7 +31,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Install the test tool
-        run: cd app && npm install --no-save --no-audit --no-fund playwright@1
+        run: cd app && npm install --no-save --no-audit --no-fund playwright@1 && python3 -m pip install --quiet pillow
       - name: Check the app on an emulated phone (Pixel, Android 14)
         uses: reactivecircus/android-emulator-runner@v2
         with:
