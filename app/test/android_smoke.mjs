@@ -28,7 +28,7 @@ await page.waitForFunction(() => innerWidth > 0, null, { timeout: 30000 }).catch
 const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 await sleep(15000);
-const st = await page.evaluate(() => ({ native: window.SBNative, phone: document.documentElement.classList.contains('phone-ui'), version: window.SB_CONFIG.appVersion,
+const st = await page.evaluate(() => ({ coarse: matchMedia('(pointer: coarse)').matches, scr: [screen.width, screen.height], native: window.SBNative, phone: document.documentElement.classList.contains('phone-ui'), version: window.SB_CONFIG.appVersion,
   haptics: !!(window.SBAudio && window.SBAudio.canHaptics), hapticsPlugin: !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics),
   sw: navigator.serviceWorker ? navigator.serviceWorker.controller === null : true, w: innerWidth, h: innerHeight, canvas: !!document.querySelector('canvas') }));
 console.log('state', JSON.stringify(st));

@@ -73,7 +73,10 @@
     if (/[?&]phone=1/.test(location.search)) localStorage.removeItem('spellbound.phoneUI');
     if (/[?&]phone=0/.test(location.search)) localStorage.setItem('spellbound.phoneUI', 'false');
     const inFrame = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
-    const phoneSized = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 500;
+    // in the Android/iPhone app it is a phone by definition (an emulator may report a mouse, or a 0 screen at the very start)
+    const inApp = !!(window.SBNative && window.SBNative.app);
+    const shortSide = Math.min(screen.width || innerWidth, screen.height || innerHeight) || Math.min(innerWidth, innerHeight);
+    const phoneSized = (window.matchMedia('(pointer: coarse)').matches || inApp) && shortSide <= 500;
     window.SBPhone = localStorage.getItem('spellbound.phoneUI') !== 'false' && phoneSized && !inFrame;
   } catch (e) { window.SBPhone = false; }
   if (window.SBPhone) {
