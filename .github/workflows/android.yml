@@ -1,11 +1,8 @@
 # Builds the Android app (a debug APK) from the website's files and checks it on an emulated phone.
-# Runs on pushes to android/* branches, or by hand (Actions -> Android app -> Run workflow). It never touches the live site.
+# Runs only when started by hand (Actions -> Android app -> Run workflow). It never touches the live site.
 name: Android app
 on:
-  push:
-    branches: ['android/**']
-    paths: ['app/**', '*.js', '*.html', '*.css', 'engine/**', 'vendor/**', '.github/workflows/android.yml']
-  workflow_dispatch:
+  workflow_dispatch:      # by hand only (Actions -> Android app -> Run workflow), so pushes don't start it or send failure emails
 permissions:
   contents: read
 jobs:
