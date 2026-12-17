@@ -48,7 +48,10 @@
       get permission() { return perm; },
       async check() { try { perm = (await PN.checkPermissions()).receive; } catch (e) { /* keep */ } return perm; },
       async request() { try { perm = (await PN.requestPermissions()).receive; } catch (e) { perm = 'denied'; } return perm; },
-      token() {                                                        // the phone's Firebase address for this app
+      async token() {                                                  // the phone's Firebase address; one retry (Google services can hiccup)
+        try { return await this.tokenOnce(); } catch (e) { await new Promise((r) => setTimeout(r, 4000)); return this.tokenOnce(); }
+      },
+      tokenOnce() {
         return new Promise((res, rej) => {
           const t = setTimeout(() => rej(new Error('no answer from Firebase')), 20000);
           once('registration').then((x) => { clearTimeout(t); res(x.value); });
