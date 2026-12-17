@@ -18,7 +18,8 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
-      - uses: android-actions/setup-android@v3
+      - name: Android SDK (already on GitHub's Ubuntu machines)
+        run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME"
       - name: Build the debug APK
         run: bash app/scripts/build-android.sh
       - uses: actions/upload-artifact@v4
