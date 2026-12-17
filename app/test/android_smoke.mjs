@@ -113,6 +113,10 @@ adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(3000);
 const still = await page.evaluate(() => !!document.querySelector('canvas')).catch(() => false);
 check('5b opening it again comes back to the same game (not restarted)', still);
 await shot(device, 'e_resume');
+// experiment: start straight in a game (no welcome card) and look at the board
+await page.evaluate(() => { localStorage.setItem('spellbound.settings', JSON.stringify({ seenHelp: true, level: 1, speed: 'fast', mode: 'casual' })); location.reload(); });
+await sleep(12000); await screen('f_direct');
+await sleep(5000); await screen('f_direct_later');
 check('6 no errors in the game', errors.length === 0, errors.slice(0, 5));
 console.log(`${RES.filter(Boolean).length} of ${RES.length} passed`);
 await device.close();
