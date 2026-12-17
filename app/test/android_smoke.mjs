@@ -56,12 +56,17 @@ const sf = await page.evaluate(async () => {
 });
 check('2 Stockfish (WebAssembly) loads inside the app', sf.ok, sf);
 // play a move: tap Play on the welcome card if shown, then type e4 via the game's own move box
+await page.evaluate(() => { window.__lost = 0; const c = document.querySelector('#board3d canvas') || document.querySelector('canvas'); c.addEventListener('webglcontextlost', () => window.__lost++); });
+const diag = () => page.evaluate(() => { const c = document.querySelector('#board3d canvas') || document.querySelector('canvas'); const g = c.getContext('webgl2') || c.getContext('webgl');
+  return { buf: [c.width, c.height], css: [c.clientWidth, c.clientHeight], wrap: [c.parentElement.clientWidth, c.parentElement.clientHeight], dpr: devicePixelRatio, lost: g ? g.isContextLost() : 'no ctx', lostEvents: window.__lost, vp: g ? [...g.getParameter(g.VIEWPORT)] : null, maxRb: g ? g.getParameter(g.MAX_RENDERBUFFER_SIZE) : null }; });
+console.log('before Play', JSON.stringify(await diag()));
 await page.evaluate(() => { const b = document.querySelector('.wc-play'); if (b) b.click(); });
 await sleep(1500);
 const moved = await page.evaluate(async () => { const S = window.SBState && window.SBState(); return S ? S.phase || 'ok' : 'no state'; });
 await shot(device, 'b_play');
 await screen('b_screen');
 await sleep(6000); await screen('b_screen_later');
+console.log('after Play', JSON.stringify(await diag()));
 const fps = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(Math.round(n / 2)); }; requestAnimationFrame(f); }));
 console.log('frames per second on the emulator (software graphics):', fps);
 // Back button: open the Progress sheet, Back closes it
