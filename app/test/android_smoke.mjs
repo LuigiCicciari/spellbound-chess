@@ -119,6 +119,16 @@ const still = await page.evaluate(() => !!document.querySelector('canvas')).catc
 check('5b opening it again comes back to the same game (not restarted)', still);
 await shot(device, 'e_resume');
 check('6 no errors in the game', errors.length === 0, errors.slice(0, 5));
+// experiment: the same first visit + Play in the emulator's own Chrome, on the live website (app wrapper vs emulator graphics)
+try {
+  const ctx = await device.launchBrowser();
+  const cp = await ctx.newPage();
+  await cp.goto('https://luigicicciari.github.io/spellbound-chess/?emu=' + Date.now(), { timeout: 60000 });
+  await sleep(15000); await screen('g_chrome_welcome');
+  await cp.evaluate(() => { const b = document.querySelector('.wc-play'); if (b) b.click(); });
+  await sleep(8000); await screen('g_chrome_after_play');
+  await ctx.close();
+} catch (e) { console.log('chrome experiment failed', String(e).slice(0, 300)); }
 console.log(`${RES.filter(Boolean).length} of ${RES.length} passed`);
 await device.close();
 process.exit(RES.every(Boolean) ? 0 : 1);
