@@ -42,6 +42,20 @@ console.log('state', JSON.stringify(st));
 check('1 the app opens the game, knows it is the Android app, and uses the phone layout', st.native && st.native.app && st.native.platform === 'android' && st.phone && st.canvas, st);
 check('1b no service worker in the app (files are already on the phone)', st.sw, st);
 check('1c native haptics are available', st.haptics && st.hapticsPlugin, st);
+// notifications (v1.13.0): permission, a Firebase address for this phone, and the Android channel
+const hasPush = await page.evaluate(() => !!(window.SBNative && window.SBNative.push));
+check('7 the app has native notifications (Firebase plugin)', hasPush);
+if (hasPush) {
+  try { adb(`shell pm grant ${PKG} android.permission.POST_NOTIFICATIONS`); } catch (e) { console.log('grant', String(e).slice(0, 120)); }
+  const perm = await page.evaluate(() => window.SBNative.push.request());
+  const tok = await page.evaluate(() => window.SBNative.push.token().then((t) => ({ len: t.length, ok: /^[A-Za-z0-9_:-]+$/.test(t) }), (e) => ({ error: String(e) })));
+  console.log('notifications', JSON.stringify({ perm, tok }));
+  check('7b permission granted, and Firebase gives this phone a notification address', perm === 'granted' && tok.ok && tok.len > 100, { perm, tok });
+  const ch = adb('shell dumpsys notification').includes('moves');
+  check('7c the "Your move & challenges" channel exists in Android', ch);
+  const st = await page.evaluate(() => window.SBPush && window.SBPush.state());
+  check('7d the game sees notifications as possible (not "add to Home Screen", not blocked)', st && st.can && !st.needsHome && !st.denied, st);
+}
 await shot(device, 'a_start');
 await screen('a_screen');
 const gl = await page.evaluate(() => { const c = document.createElement('canvas'); const g = c.getContext('webgl2') || c.getContext('webgl'); const d = g && g.getExtension('WEBGL_debug_renderer_info');

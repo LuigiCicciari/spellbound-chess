@@ -33,6 +33,35 @@
     });
   } catch (e) { /* optional */ }
 
+  // notifications through Firebase (v1.13.0): main.js uses window.SBNative.push when it's there
+  const PN = P.PushNotifications;
+  if (PN) {
+    let perm = 'prompt';
+    const once = (ev) => new Promise((res) => { let h = null; PN.addListener(ev, (x) => { if (h) h.remove(); res(x); }).then((x) => { h = x; }); });
+    window.SBNative.push = {
+      get permission() { return perm; },
+      async check() { try { perm = (await PN.checkPermissions()).receive; } catch (e) { /* keep */ } return perm; },
+      async request() { try { perm = (await PN.requestPermissions()).receive; } catch (e) { perm = 'denied'; } return perm; },
+      token() {                                                        // the phone's Firebase address for this app
+        return new Promise((res, rej) => {
+          const t = setTimeout(() => rej(new Error('no answer from Firebase')), 20000);
+          once('registration').then((x) => { clearTimeout(t); res(x.value); });
+          once('registrationError').then((e) => { clearTimeout(t); rej(new Error((e && e.error) || 'registration failed')); });
+          PN.register().catch((e) => { clearTimeout(t); rej(e); });
+        });
+      },
+      async off() { try { await PN.unregister(); } catch (e) { /* already off */ } },
+    };
+    window.SBNative.push.check();
+    // one Android channel for the game's notifications (the user can switch it off in Android's settings)
+    if (window.SBNative.platform === 'android' && PN.createChannel) PN.createChannel({ id: 'moves', name: 'Your move & challenges', description: 'Friend games and the streak reminder', importance: 4, visibility: 1, vibration: true }).catch(() => {});
+    // a tapped notification opens its game (or today's puzzle)
+    PN.addListener('pushNotificationActionPerformed', (a) => {
+      const url = a && a.notification && a.notification.data && a.notification.data.url;
+      if (url) { try { location.href = new URL(url, location.href).href; } catch (e) { /* ignore */ } }
+    });
+  }
+
   // links: our own pages stay in the app (no new window), other sites go to the phone's browser
   document.addEventListener('click', (ev) => {
     const a = ev.target && ev.target.closest && ev.target.closest('a[href]');

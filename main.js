@@ -3718,18 +3718,36 @@
      and one 6 pm reminder when a streak of 2+ days is at risk. iPhones need the game on the Home Screen first. */
   const PUSH = 'spellbound.push';
   const pushKey = (window.SB_CONFIG && window.SB_CONFIG.vapidPublicKey) || '';
-  const pushCan = () => !inEmbed && !!pushKey && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.SBLadder.isLiveConfigured();
-  const pushNeedsHome = () => isIOS && !standalone();           // iPhone/iPad: notifications only from the Home Screen app
+  // v1.13.0: in the Android/iPhone app, notifications come through Firebase (native.js), not the browser
+  const appPush = () => (window.SBNative && window.SBNative.app && window.SBNative.push) || null;
+  const pushCan = () => window.SBLadder.isLiveConfigured() && (appPush() ? true
+    : !inEmbed && !!pushKey && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window);
+  const pushNeedsHome = () => !appPush() && isIOS && !standalone();   // iPhone/iPad website: notifications only from the Home Screen app
   const keyBytes = (b) => { const s = atob(b.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b.length + 3) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
   function pushState() {
     const st = store.get(PUSH, null);
-    return { can: pushCan() && !pushNeedsHome(), needsHome: pushNeedsHome(), denied: 'Notification' in window && Notification.permission === 'denied',
-      on: !!(st && st.on && st.pid === profile.player_id && 'Notification' in window && Notification.permission === 'granted'),
+    const ap = appPush();
+    const perm = ap ? ap.permission : ('Notification' in window ? Notification.permission : 'default');
+    return { can: pushCan() && !pushNeedsHome(), needsHome: pushNeedsHome(), denied: perm === 'denied',
+      on: !!(st && st.on && st.pid === profile.player_id && perm === 'granted'),
       prefs: (st && st.prefs) || { move: true, daily: true } };
   }
   async function pushOn(prefs) {
     if (!pushCan() || pushNeedsHome()) return { error: 'unsupported' };
     if (!profile.handle && !(await askName())) return { error: 'name' };
+    const ap = appPush();
+    if (ap) {                                                          // the app: ask Android/iOS, then register with Firebase
+      const perm = await ap.request();
+      if (perm !== 'granted') { track('push-declined'); renderPush(); return { error: perm }; }
+      try {
+        const token = await ap.token(), p = prefs || pushState().prefs;
+        const r = await window.SBLadder.pushSubscribeApp(profile, token, window.SBNative.platform, p);
+        if (r && r.error) { toast("Couldn't turn on notifications right now. Try again in a moment.", 4000); return r; }
+        store.set(PUSH, { on: true, pid: profile.player_id, endpoint: 'fcm:' + token, prefs: p });
+        track('push-on-app'); renderPush();
+        return { ok: true };
+      } catch (e) { toast("Couldn't turn on notifications right now. Try again in a moment.", 4000); return { error: String(e) }; }
+    }
     const perm = await Notification.requestPermission();
     if (perm !== 'granted') { track('push-declined'); renderPush(); return { error: perm }; }
     try {
@@ -3745,7 +3763,8 @@
   }
   async function pushOff() {
     const st = store.get(PUSH, null);
-    try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) { /* ignore */ }
+    if (appPush()) await appPush().off();
+    else { try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) { /* ignore */ } }
     if (st && st.endpoint) window.SBLadder.pushUnsubscribe(profile, st.endpoint);
     store.set(PUSH, { on: false, dismissed: true }); track('push-off'); renderPush();
   }
@@ -3753,7 +3772,14 @@
   // keep the server's copy current (a phone's address can change; a different player may now use this browser)
   setTimeout(async () => {
     const st = store.get(PUSH, null);
-    if (!st || !st.on || !pushCan() || Notification.permission !== 'granted' || !profile.handle) return;
+    if (!st || !st.on || !pushCan() || !profile.handle) return;
+    const ap = appPush();
+    if (ap) {                                                          // the app: Firebase may hand out a new address
+      try { if ((await ap.check()) !== 'granted') return renderPush(); const token = await ap.token();
+        if ('fcm:' + token !== st.endpoint || st.pid !== profile.player_id) await pushOn(st.prefs); } catch (e) { /* try next time */ }
+      return;
+    }
+    if (Notification.permission !== 'granted') return;
     try {
       const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
       if (!sub || sub.endpoint !== st.endpoint || st.pid !== profile.player_id) await pushOn(st.prefs);
