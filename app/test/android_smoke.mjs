@@ -9,16 +9,22 @@ const RES = [];
 const check = (n, ok, info = '') => { RES.push(!!ok); console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : '  ' + JSON.stringify(info))); };
 const adb = (c) => execSync('adb ' + c, { encoding: 'utf8' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let page;
 async function shot(device, name) {
-  await device.screenshot({ path: `/tmp/${name}.png` });
-  execSync(`convert /tmp/${name}.png -resize 540x -quality 72 /tmp/${name}.jpg`);
-  console.log(`SHOT-BEGIN ${name}`); console.log(readFileSync(`/tmp/${name}.jpg`).toString('base64')); console.log(`SHOT-END ${name}`);
+  try {
+    await page.screenshot({ path: `/tmp/${name}.jpg`, type: 'jpeg', quality: 60, scale: 'css' });
+    console.log(`SHOT-BEGIN ${name}`); console.log(readFileSync(`/tmp/${name}.jpg`).toString('base64')); console.log(`SHOT-END ${name}`);
+  } catch (e) { console.log('screenshot failed', name, String(e).slice(0, 200)); }
 }
 const [device] = await android.devices();
 console.log('device', device.model(), device.serial());
+// a real phone in someone's hand: screen on, unlocked, staying awake
+adb('shell input keyevent KEYCODE_WAKEUP'); adb('shell wm dismiss-keyguard'); adb('shell svc power stayon true'); adb('shell input keyevent 82');
+console.log('screen', adb('shell wm size').trim(), adb('shell wm density').trim(), adb('shell dumpsys power').split('\n').filter((l) => /mWakefulness=/.test(l)).join(' ').trim());
 adb(`shell am start -n ${PKG}/.MainActivity`);
 const webview = await device.webView({ pkg: PKG }, { timeout: 60000 });
-const page = await webview.page();
+page = await webview.page();
+await page.waitForFunction(() => innerWidth > 0, null, { timeout: 30000 }).catch(() => console.log('innerWidth stayed 0'));
 const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 await sleep(15000);
