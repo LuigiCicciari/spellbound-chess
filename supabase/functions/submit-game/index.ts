@@ -444,6 +444,13 @@ function serverKey(): string | null {
   return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || null;
 }
 
+/* v1.12.1: the visitor's network address, passed to the database so it can limit how many NEW players one network
+   creates (Cloudflare's header first: it can't be set by the visitor). Only our server's own calls are trusted with it. */
+function clientAddr(req: Request): string {
+  const h = (n: string) => (req.headers.get(n) || '').split(',')[0].trim();
+  return (h('cf-connecting-ip') || h('x-real-ip') || h('x-forwarded-for')).slice(0, 64);
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return reply(405, { message: 'POST only' });
@@ -460,6 +467,8 @@ Deno.serve(async (req) => {
   // new-style secret keys (sb_secret_...) go in the apikey header only; legacy service_role keys are JWTs
   const headers: Record<string, string> = { apikey: service, 'Content-Type': 'application/json' };
   if (service.startsWith('eyJ')) headers.Authorization = `Bearer ${service}`;
+  const client = clientAddr(req);
+  if (client) headers['x-sb-client'] = client;
 
   // v1.5.10: a rated game asks for a ticket when it starts; only a game saved with its ticket changes the rating
   if (body && body.action === 'start') {

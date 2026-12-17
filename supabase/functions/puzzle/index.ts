@@ -429,16 +429,26 @@ function serverKey(): string | null {
   } catch { /* not set */ }
   return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || null;
 }
-async function rpc(name: string, args: Record<string, unknown>) {
+/* v1.12.1: the visitor's network address, passed to the database so it can limit how many NEW players one network
+   creates (Cloudflare's header first: it can't be set by the visitor). Only our server's own calls are trusted with it. */
+function clientAddr(req: Request): string {
+  const h = (n: string) => (req.headers.get(n) || '').split(',')[0].trim();
+  return (h('cf-connecting-ip') || h('x-real-ip') || h('x-forwarded-for')).slice(0, 64);
+}
+
+async function rpc(name: string, args: Record<string, unknown>, client = '') {
   const service = serverKey();
   if (!service) return reply(500, { message: 'server key missing' });
   const headers: Record<string, string> = { apikey: service, 'Content-Type': 'application/json' };
   if (service.startsWith('eyJ')) headers.Authorization = `Bearer ${service}`;
+  if (client) headers['x-sb-client'] = client;
   const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/rest/v1/rpc/${name}`, { method: 'POST', headers, body: JSON.stringify(args) });
   return new Response(await res.text(), { status: res.status, headers: { ...cors, 'Content-Type': 'application/json' } });
 }
 
 Deno.serve(async (req) => {
+  const client = clientAddr(req);
+  const call = (n: string, a: Record<string, unknown>) => rpc(n, a, client);
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return reply(405, { message: 'POST only' });
   if ((req.headers.get('apikey') || '') !== PUBLIC_KEY) return reply(401, { message: 'unknown client' });
@@ -452,7 +462,7 @@ Deno.serve(async (req) => {
     if (b.action === 'start') {
       if (day < today - 1 || day > today) return reply(400, { message: "that isn't today's puzzle" });
       const p = await puzzleFor(day);
-      return await rpc('puzzle_start', { ...who, p_handle: b.p_handle ?? null, p_start_rating: Number(b.p_start_rating) || 800, p_day: day, p_puzzle_id: p.id });
+      return await call('puzzle_start', { ...who, p_handle: b.p_handle ?? null, p_start_rating: Number(b.p_start_rating) || 800, p_day: day, p_puzzle_id: p.id });
     }
     if (b.action === 'finish') {
       if (day < today - 2 || day > today) return reply(400, { message: 'that puzzle has closed' });
@@ -462,7 +472,7 @@ Deno.serve(async (req) => {
         if (!Array.isArray(b.moves) || b.moves.length > 20 || !solves(p, b.moves)) return reply(400, { message: 'Puzzle not accepted: that line does not solve it' });
       }
       // v1.5.10: puzzle_finish_v2 marks a solve faster than a person could manage as solved but not ranked
-      return await rpc('puzzle_finish_v2', { ...who, p_day: day, p_solved: solved, p_mistakes: Math.max(0, Math.min(99, Number(b.mistakes) | 0)),
+      return await call('puzzle_finish_v2', { ...who, p_day: day, p_solved: solved, p_mistakes: Math.max(0, Math.min(99, Number(b.mistakes) | 0)),
         p_player_moves: Array.isArray(b.moves) ? Math.min(20, b.moves.length) : 1 });
     }
     return reply(400, { message: 'unknown action' });

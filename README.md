@@ -305,3 +305,11 @@ Optional phone and computer notifications, off until the player turns them on:
 - How: the browser's standard Web Push. The database queues messages (`push_outbox`, filled by a trigger on friend games and a 10-minute `pg_cron` job) and nudges the `push` Edge Function, which encrypts and sends them with the VAPID keys (kept as Edge Function secrets, never in this repo). Only push services from Google, Mozilla, Apple and Microsoft are accepted; a phone that's gone is forgotten; at most 5 devices per player.
 - Database: `supabase-update-v1.12.0.sql` (new tables `push_subs`, `push_outbox`, `push_config`; turns on `pg_net`). Checks: `supabase-verify-v1.12.0.sql`; undo: `supabase-rollback-v1.12.0.sql`.
 - Tests: `tests/push/push_v1120.py` (database + sending, with an independent decryption check) and `tests/push/push_ui_v1120.py` (the game screens).
+
+## Polish and a per-network sign-up limit (v1.12.1)
+
+- **Per-network limit on new players:** at most 10 new players an hour and 30 a day from one network, so one script can no longer use up the site-wide brake (30 a minute, 1,000 a day) and stop everyone else from joining. Existing players are never limited. The address comes from Cloudflare's `cf-connecting-ip` header (the visitor can't fake it), or, for players created through the `friend`, `puzzle` and `submit-game` Edge Functions, from the `x-sb-client` header those functions add, trusted only on their own (service role) calls. IPv6 counts per /64. Only a salted hash is kept, for 2 days (`new_player_nets`). Database: `supabase-update-v1.12.1.sql` (+ verify, rollback); the three Edge Functions need redeploying. Test: `tests/security/new_player_limit_v1121.py`.
+- **Plain words:** "At risk" instead of "Danger", "mistakes" instead of "slips" in puzzles, "Copy moves" instead of "Copy PGN", embers shown as streak savers, Stockfish introduced as the chess engine, "You play White, the pale army".
+- **Screens:** an unnamed player's Progress card says what a name gets them, with a Pick a name button; 44 px header buttons on a sideways phone; "⇅ Flip" in the phone's More sheet; "New game" no longer breaks onto two lines on desktop.
+- **Privacy page:** now covers invites, notifications and the per-network limit.
+- Test: `tests/ui/polish_v1121.py`.
