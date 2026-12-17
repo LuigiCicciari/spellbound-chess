@@ -1388,7 +1388,9 @@ export function create(container) {
 
   return {
     el, is3D: true, setTheme, resetView: resetOrbit,
-    refresh: resize,                       // set the drawing size again (also resets a stuck drawing buffer, seen in Android's web view)
+    // set the drawing size again, one pixel off and then back on the next frame: a real change makes the browser give the
+    // board a fresh drawing buffer (Android's web view could keep showing a black board otherwise; the same size is skipped)
+    refresh() { const w = container.clientWidth || 600, h = container.clientHeight || w; renderer.setSize(w, Math.max(1, h - 1), false); requestAnimationFrame(resize); },
     cameraGesture: (ev) => POLISH && (cameraGestureNow(ev)), setPosition, setOrientation, setView, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging,
     lift, relax, animateMove, topple, surrender, bow, pulseCheck, checkGuard, setThinking, showArrow,
     shake(sq) { const o = pieceAt.get(sq); if (o && !reducedMotion()) return hesitate(o); },

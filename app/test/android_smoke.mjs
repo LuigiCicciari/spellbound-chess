@@ -114,6 +114,7 @@ const credits = await page.evaluate(() => [location.pathname, document.body.inne
 await shot(device, 'd_credits');
 check('4 Credits & licence opens inside the app: GPL-3.0, Stockfish, source link', credits[0].endsWith('credits.html') && credits[1] && credits[2], credits);
 adb('shell input keyevent 4'); await sleep(4000);
+page = await (await device.webView({ pkg: PKG })).page();               // leaving a page can hand the test a new page object
 const back = await page.evaluate(() => [location.pathname, !!document.querySelector('canvas')]).catch((e) => ['error ' + e, false]);
 check('4b Back from Credits returns to the game', /\/(index\.html)?$/.test(back[0]) && back[1], back);
 // with nothing open, Back puts the app in the background (it does not close it or lose the game)
@@ -122,6 +123,7 @@ adb('shell input keyevent 4'); await sleep(2000);
 const focus = adb('shell dumpsys window').split('\n').filter((l) => /mCurrentFocus|mFocusedApp/.test(l)).join(' | ');
 check('5 Back with nothing open sends the app to the background', !focus.includes(PKG), focus);
 adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(3000);
+page = await (await device.webView({ pkg: PKG })).page();
 const still = await page.evaluate(() => !!document.querySelector('canvas')).catch(() => false);
 check('5b opening it again comes back to the same game (not restarted)', still);
 await shot(device, 'e_resume');
