@@ -67,6 +67,13 @@ await shot(device, 'b_play');
 await screen('b_screen');
 await sleep(6000); await screen('b_screen_later');
 console.log('after Play', JSON.stringify(await diag()));
+console.log('on top after Play', JSON.stringify(await page.evaluate(() => {
+  const pts = [[200, 150], [200, 350], [100, 520], [300, 520], [50, 640]];
+  const desc = (e) => e ? (e.tagName + (e.id ? '#' + e.id : '') + (e.className && e.className.toString() ? '.' + e.className.toString().split(' ').slice(0, 3).join('.') : '')) : null;
+  const c = document.querySelector('#board3d canvas'); const cs = getComputedStyle(c); const r = c.getBoundingClientRect();
+  const chain = []; for (let e = c; e; e = e.parentElement) { const s = getComputedStyle(e); if (s.opacity !== '1' || s.visibility !== 'visible' || s.transform !== 'none' || s.filter !== 'none' || s.overflow !== 'visible' || s.contain !== 'none') chain.push([desc(e), s.opacity, s.visibility, s.transform.slice(0, 40), s.filter, s.overflow, s.contain]); }
+  return { top: pts.map(([x, y]) => [x, y, desc(document.elementFromPoint(x, y))]), canvasRect: [r.left, r.top, r.width, r.height].map(Math.round), opacity: cs.opacity, vis: cs.visibility, chain, scroll: [scrollX, scrollY], body: document.body.className };
+})));
 // experiment: does a forced repaint of the board's layer bring it back? (tells a screen-refresh glitch from a game problem)
 await page.evaluate(() => { const c = document.querySelector('#board3d canvas') || document.querySelector('canvas'); c.style.transform = 'translateZ(0)'; });
 await sleep(2500); await screen('b_forced');
