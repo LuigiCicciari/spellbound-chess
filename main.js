@@ -995,6 +995,9 @@
     if (!welcomeOn) return; welcomeOn = false;
     document.body.classList.remove('welcome'); const c = $('welcomeCard'); if (c) c.remove();
     settings.seenHelp = true; saveSettings(); window.SBAudio.unlock();
+    // the layout under the board changes: set the 3D board's size again once it settles. Android's web view could
+    // otherwise keep showing a black board after Play (seen on an emulated Pixel); on other browsers this changes nothing
+    if (R && R.refresh) [300, 1500].forEach((ms) => setTimeout(() => { try { R.refresh(); } catch (e) { /* optional */ } }, ms));
   }
   boardEl.addEventListener('pointerdown', () => { if (welcomeOn) endWelcome(); }, true);   // touching the board is playing
   if (window.SBPolish && $('helpFull')) {                                   // the welcome screen can be seen again from How to play

@@ -1388,6 +1388,7 @@ export function create(container) {
 
   return {
     el, is3D: true, setTheme, resetView: resetOrbit,
+    refresh: resize,                       // set the drawing size again (also resets a stuck drawing buffer, seen in Android's web view)
     cameraGesture: (ev) => POLISH && (cameraGestureNow(ev)), setPosition, setOrientation, setView, mark, clearMarks, squareFromEvent, startDrag, moveDrag, endDrag, dragging,
     lift, relax, animateMove, topple, surrender, bow, pulseCheck, checkGuard, setThinking, showArrow,
     shake(sq) { const o = pieceAt.get(sq); if (o && !reducedMotion()) return hesitate(o); },
