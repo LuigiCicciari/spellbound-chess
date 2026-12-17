@@ -37,7 +37,13 @@
   const PN = P.PushNotifications;
   if (PN) {
     let perm = 'prompt';
-    const once = (ev) => new Promise((res) => { let h = null; PN.addListener(ev, (x) => { if (h) h.remove(); res(x); }).then((x) => { h = x; }); });
+    // a listener that hears one answer and then stops (the plugin may hand back its handle at once or as a promise)
+    const once = (ev) => new Promise((res) => {
+      let h = null, done = false;
+      const r = PN.addListener(ev, (x) => { done = true; if (h && h.remove) h.remove(); res(x); });
+      const keep = (x) => { h = x; if (done && h && h.remove) h.remove(); };
+      if (r && typeof r.then === 'function') r.then(keep, () => {}); else keep(r);
+    });
     window.SBNative.push = {
       get permission() { return perm; },
       async check() { try { perm = (await PN.checkPermissions()).receive; } catch (e) { /* keep */ } return perm; },
@@ -56,10 +62,11 @@
     // one Android channel for the game's notifications (the user can switch it off in Android's settings)
     if (window.SBNative.platform === 'android' && PN.createChannel) PN.createChannel({ id: 'moves', name: 'Your move & challenges', description: 'Friend games and the streak reminder', importance: 4, visibility: 1, vibration: true }).catch(() => {});
     // a tapped notification opens its game (or today's puzzle)
-    PN.addListener('pushNotificationActionPerformed', (a) => {
+    const tapped = PN.addListener('pushNotificationActionPerformed', (a) => {
       const url = a && a.notification && a.notification.data && a.notification.data.url;
       if (url) { try { location.href = new URL(url, location.href).href; } catch (e) { /* ignore */ } }
     });
+    if (tapped && typeof tapped.catch === 'function') tapped.catch(() => {});
   }
 
   // links: our own pages stay in the app (no new window), other sites go to the phone's browser
