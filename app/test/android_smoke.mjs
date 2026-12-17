@@ -61,6 +61,9 @@ await sleep(1500);
 const moved = await page.evaluate(async () => { const S = window.SBState && window.SBState(); return S ? S.phase || 'ok' : 'no state'; });
 await shot(device, 'b_play');
 await screen('b_screen');
+await sleep(6000); await screen('b_screen_later');
+const fps = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(Math.round(n / 2)); }; requestAnimationFrame(f); }));
+console.log('frames per second on the emulator (software graphics):', fps);
 // Back button: open the Progress sheet, Back closes it
 await page.click('#phTabs [data-tab=progress]'); await sleep(900);
 const openBefore = await page.evaluate(() => window.SBNative.somethingOpen());
