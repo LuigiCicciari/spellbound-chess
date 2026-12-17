@@ -3660,7 +3660,8 @@
   const inEmbed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
   const standalone = () => (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
   if (standalone()) { document.documentElement.classList.add('standalone'); track('launch-homescreen'); }
-  if ('serviceWorker' in navigator && !inEmbed && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  const nativeApp = !!(window.SBNative && window.SBNative.app);          // the Android/iPhone app: files are already on the phone
+  if ('serviceWorker' in navigator && !inEmbed && !nativeApp && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     const v = (window.SB_CONFIG && window.SB_CONFIG.appVersion) || '0';
     navigator.serviceWorker.register('sw.js?v=' + encodeURIComponent(v)).then(() => navigator.serviceWorker.ready).then((reg) => {
       // what this page loaded before the helper ran: save it for offline use (and the level 1-3 engine with its rules)
@@ -3681,7 +3682,7 @@
   window.addEventListener('appinstalled', () => { track('installed'); $('installBar').hidden = true; store.set(INSTALL_TIP, { done: true }); });
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   function maybeInstallTip() {
-    if (inEmbed || standalone() || !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) return;
+    if (inEmbed || standalone() || nativeApp || !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) return;
     const t = store.get(INSTALL_TIP, {}) || {};
     if (t.done || (t.later && Date.now() - t.later < 14 * 864e5)) return;
     if ((store.get(GAMES_DONE, 0) || 0) < 3) return;

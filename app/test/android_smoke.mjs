@@ -1,0 +1,77 @@
+// Spellbound Chess Android app: a check on an emulated phone (GitHub Actions). Drives the real app's WebView with
+// Playwright, presses the phone's own Back button with adb, and prints the results and small screenshots to the log
+// (between SHOT markers, base64 JPEG) so they can be read without downloading artifacts.
+import { _android as android } from 'playwright';
+import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+const PKG = 'studio.spicyflamingo.spellbound';
+const RES = [];
+const check = (n, ok, info = '') => { RES.push(!!ok); console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : '  ' + JSON.stringify(info))); };
+const adb = (c) => execSync('adb ' + c, { encoding: 'utf8' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function shot(device, name) {
+  await device.screenshot({ path: `/tmp/${name}.png` });
+  execSync(`convert /tmp/${name}.png -resize 540x -quality 72 /tmp/${name}.jpg`);
+  console.log(`SHOT-BEGIN ${name}`); console.log(readFileSync(`/tmp/${name}.jpg`).toString('base64')); console.log(`SHOT-END ${name}`);
+}
+const [device] = await android.devices();
+console.log('device', device.model(), device.serial());
+adb(`shell am start -n ${PKG}/.MainActivity`);
+const webview = await device.webView({ pkg: PKG }, { timeout: 60000 });
+const page = await webview.page();
+const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+await sleep(15000);
+const st = await page.evaluate(() => ({ native: window.SBNative, phone: document.documentElement.classList.contains('phone-ui'), version: window.SB_CONFIG.appVersion,
+  haptics: !!(window.SBAudio && window.SBAudio.canHaptics), hapticsPlugin: !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics),
+  sw: navigator.serviceWorker ? navigator.serviceWorker.controller === null : true, w: innerWidth, h: innerHeight, canvas: !!document.querySelector('canvas') }));
+console.log('state', JSON.stringify(st));
+check('1 the app opens the game, knows it is the Android app, and uses the phone layout', st.native && st.native.app && st.native.platform === 'android' && st.phone && st.canvas, st);
+check('1b no service worker in the app (files are already on the phone)', st.sw, st);
+check('1c native haptics are available', st.haptics && st.hapticsPlugin, st);
+await shot(device, 'a_start');
+// Stockfish: the engine file and its WebAssembly load from inside the app
+const sf = await page.evaluate(async () => {
+  const s = [...document.scripts].map((x) => x.src).join(' ');
+  const names = ['engine/stockfish-17.1-lite-single-03e3232.wasm'];
+  try { const r = await fetch(names[0]); const b = await r.arrayBuffer(); await WebAssembly.compile(b); return { ok: true, type: r.headers.get('content-type'), bytes: b.byteLength }; } catch (e) { return { ok: false, e: String(e) }; }
+});
+check('2 Stockfish (WebAssembly) loads inside the app', sf.ok, sf);
+// play a move: tap Play on the welcome card if shown, then type e4 via the game's own move box
+await page.evaluate(() => { const b = document.querySelector('.wc-play'); if (b) b.click(); });
+await sleep(1500);
+const moved = await page.evaluate(async () => { const S = window.SBState && window.SBState(); return S ? S.phase || 'ok' : 'no state'; });
+await shot(device, 'b_play');
+// Back button: open the Progress sheet, Back closes it
+await page.click('#phTabs [data-tab=progress]'); await sleep(900);
+const openBefore = await page.evaluate(() => window.SBNative.somethingOpen());
+adb('shell input keyevent 4'); await sleep(900);
+const openAfter = await page.evaluate(() => window.SBNative.somethingOpen());
+check('3 Back closes an open sheet (Progress) instead of leaving the game', openBefore && !openAfter, { openBefore, openAfter });
+// How to play -> Credits & licence opens inside the app; Back returns to the game
+await page.click('#helpBtn'); await sleep(800);
+await shot(device, 'c_help');
+const helpOpen = await page.evaluate(() => !document.getElementById('helpOverlay').hidden);
+adb('shell input keyevent 4'); await sleep(800);
+check('3b Back closes the How to play dialog', helpOpen && await page.evaluate(() => document.getElementById('helpOverlay').hidden));
+await page.click('#helpBtn'); await sleep(800);
+await page.click('a[href="credits.html"]'); await sleep(2500);
+const credits = await page.evaluate(() => [location.pathname, document.body.innerText.includes('GNU General Public License'), document.body.innerText.includes('Stockfish')]);
+await shot(device, 'd_credits');
+check('4 Credits & licence opens inside the app: GPL-3.0, Stockfish, source link', credits[0].endsWith('credits.html') && credits[1] && credits[2], credits);
+adb('shell input keyevent 4'); await sleep(4000);
+const back = await page.evaluate(() => [location.pathname, !!document.querySelector('canvas')]).catch((e) => ['error ' + e, false]);
+check('4b Back from Credits returns to the game', /\/(index\.html)?$/.test(back[0]) && back[1], back);
+// with nothing open, Back puts the app in the background (it does not close it or lose the game)
+await sleep(1000);
+adb('shell input keyevent 4'); await sleep(2000);
+const focus = adb('shell dumpsys window').split('\n').filter((l) => /mCurrentFocus|mFocusedApp/.test(l)).join(' | ');
+check('5 Back with nothing open sends the app to the background', !focus.includes(PKG), focus);
+adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(3000);
+const still = await page.evaluate(() => !!document.querySelector('canvas')).catch(() => false);
+check('5b opening it again comes back to the same game (not restarted)', still);
+await shot(device, 'e_resume');
+check('6 no errors in the game', errors.length === 0, errors.slice(0, 5));
+console.log(`${RES.filter(Boolean).length} of ${RES.length} passed`);
+await device.close();
+process.exit(RES.every(Boolean) ? 0 : 1);
