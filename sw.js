@@ -4,6 +4,7 @@
    - Files with a version tag (?v=…) never change, so they're served from the phone once saved.
    - Other files of the game (Stockfish, the puzzles, icons) are served from the phone and refreshed in the background.
    - Nothing from other sites is kept (leaderboard, friends, counters), except the fonts.
+   - v1.12.0: shows notifications (your move, challenges, the streak reminder); tapping one opens the game there.
    The cache's name carries the game's version; older caches are removed when a new version takes over. */
 const V = new URL(self.location.href).searchParams.get('v') || '0';
 const CACHE = 'spellbound-' + V;
@@ -70,4 +71,24 @@ self.addEventListener('fetch', (e) => {
   if (url.searchParams.has('check') || url.pathname.endsWith('/sw.js')) return;   // the version check always asks the site
   if (url.searchParams.has('v')) { e.respondWith(cacheFirst(req).catch(() => Response.error())); return; }
   e.respondWith(staleWhileRevalidate(req, e));
+});
+
+// v1.12.0 notifications: show what arrives; a tap opens (or focuses) the game at the right place
+self.addEventListener('push', (e) => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {}; } catch (err) { m = { title: 'Spellbound Chess', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(m.title || 'Spellbound Chess', {
+    body: m.body || '', tag: m.tag || 'spellbound', renotify: true, icon: 'icon-192.png', badge: 'icon-192.png',
+    data: { url: new URL(m.url || './', self.registration.scope).href },
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || self.registration.scope;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const w = wins.find((c) => c.url.startsWith(self.registration.scope));
+    if (w) { try { await w.navigate(url); } catch (err) { /* not ours to steer */ } return w.focus(); }
+    return self.clients.openWindow(url);
+  })());
 });

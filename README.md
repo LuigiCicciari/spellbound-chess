@@ -295,3 +295,13 @@ This game is released under the GNU General Public License v3 because it include
 ## Credits
 
 Piece designs, code and sounds are original. Daily puzzles come from the Lichess puzzle database, released into the public domain by Lichess. Stockfish © the Stockfish developers; Stockfish.js © Chess.com, LLC (GPLv3). Title font: [Cinzel](https://fonts.google.com/specimen/Cinzel) (SIL Open Font License), from Google Fonts.
+
+## Notifications (v1.12.0)
+
+Optional phone and computer notifications, off until the player turns them on:
+- **Your move & challenges**: a friend challenged you, accepted your challenge, moved (only after you've been away 3 minutes, so a live back-and-forth doesn't buzz), or the game ended.
+- **Streak reminder (6 pm)**: once a day at 6 pm your time, only with a streak of 2+ days and today's puzzle not done.
+- Where: Settings → Notifications (each kind can be switched on its own), and a one-time ask in Friends once you have a friend game ("Not now" or turning it off stops the ask). On iPhone they work only from the Home Screen app (iOS 16.4+), and Settings says so.
+- How: the browser's standard Web Push. The database queues messages (`push_outbox`, filled by a trigger on friend games and a 10-minute `pg_cron` job) and nudges the `push` Edge Function, which encrypts and sends them with the VAPID keys (kept as Edge Function secrets, never in this repo). Only push services from Google, Mozilla, Apple and Microsoft are accepted; a phone that's gone is forgotten; at most 5 devices per player.
+- Database: `supabase-update-v1.12.0.sql` (new tables `push_subs`, `push_outbox`, `push_config`; turns on `pg_net`). Checks: `supabase-verify-v1.12.0.sql`; undo: `supabase-rollback-v1.12.0.sql`.
+- Tests: `tests/push/push_v1120.py` (database + sending, with an independent decryption check) and `tests/push/push_ui_v1120.py` (the game screens).

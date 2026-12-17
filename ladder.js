@@ -310,6 +310,11 @@
   const inviteClaim = (profile, by) => inviteRpc('invite_claim', Object.assign(who(profile), {
     p_handle: profile.handle || null, p_start_rating: profile.start || 800, p_code: by.code || null, p_game_code: by.game || null }));
 
+  /* ---------- notifications (v1.12.0): this phone's Web Push subscription, tied to the player ---------- */
+  const pushSubscribe = (profile, sub, prefs) => inviteRpc('push_subscribe', Object.assign(who(profile), {
+    p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth, p_prefs: prefs || null }));
+  const pushUnsubscribe = (profile, endpoint) => inviteRpc('push_unsubscribe', Object.assign(who(profile), { p_endpoint: endpoint }));
+
   /* ---------- daily puzzle (v1.1) ---------- */
   // All writes go through the "puzzle" Edge Function: it checks the solution, and the database keeps the clock.
   // Each returns the server's JSON, or { error, transient } (transient = couldn't reach it; refused = not transient).
@@ -379,7 +384,7 @@
     catch (e) { return { error: root.category ? root.category(e) : 'unknown', status: e.status || 0 }; }
   }
 
-  const api = { accountCall, deviceCall, verify, compute, preview, board, levelBoard, save, gameTicket, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, inviteCode, invitePeek, inviteStatus, inviteClaim, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
+  const api = { accountCall, deviceCall, verify, compute, preview, board, levelBoard, save, gameTicket, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, inviteCode, invitePeek, inviteStatus, inviteClaim, pushSubscribe, pushUnsubscribe, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SBLadder = api;
 })(typeof window !== 'undefined' ? window : this);

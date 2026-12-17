@@ -3489,7 +3489,7 @@
   });
 
   function renderFriendList() {
-    renderFriendPeople();
+    renderFriendPeople(); if (typeof renderPush === 'function') renderPush();
     const box = $('friendList');
     if (!friendList) { box.innerHTML = '<div class="small">Loading your games…</div>'; return; }
     if (!friendList.length) { box.innerHTML = '<div class="small">No friend games yet. Create a link above and send it to someone.</div>'; return; }
@@ -3700,6 +3700,69 @@
     if ($('resultOverlay').hidden) { if (gameOver && !watching) setTimeout(maybeInstallTip, 1200); }
     else if (gameOver && !watching && !gameOver.counted) { gameOver.counted = true; store.set(GAMES_DONE, (store.get(GAMES_DONE, 0) || 0) + 1); }
   }).observe($('resultOverlay'), { attributes: true, attributeFilter: ['hidden'] });
+
+  /* ---------- v1.12.0 notifications ----------
+     This phone subscribes to Web Push (with the game's public key) and tells the server, tied to this player. The
+     server decides what to send: your move in a friend game (if you've been away a few minutes), challenges, game over,
+     and one 6 pm reminder when a streak of 2+ days is at risk. iPhones need the game on the Home Screen first. */
+  const PUSH = 'spellbound.push';
+  const pushKey = (window.SB_CONFIG && window.SB_CONFIG.vapidPublicKey) || '';
+  const pushCan = () => !inEmbed && !!pushKey && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.SBLadder.isLiveConfigured();
+  const pushNeedsHome = () => isIOS && !standalone();           // iPhone/iPad: notifications only from the Home Screen app
+  const keyBytes = (b) => { const s = atob(b.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b.length + 3) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
+  function pushState() {
+    const st = store.get(PUSH, null);
+    return { can: pushCan() && !pushNeedsHome(), needsHome: pushNeedsHome(), denied: 'Notification' in window && Notification.permission === 'denied',
+      on: !!(st && st.on && st.pid === profile.player_id && 'Notification' in window && Notification.permission === 'granted'),
+      prefs: (st && st.prefs) || { move: true, daily: true } };
+  }
+  async function pushOn(prefs) {
+    if (!pushCan() || pushNeedsHome()) return { error: 'unsupported' };
+    if (!profile.handle && !(await askName())) return { error: 'name' };
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { track('push-declined'); renderPush(); return { error: perm }; }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(pushKey) });
+      const p = prefs || pushState().prefs;
+      const r = await window.SBLadder.pushSubscribe(profile, sub.toJSON(), p);
+      if (r && r.error) { toast("Couldn't turn on notifications right now. Try again in a moment.", 4000); return r; }
+      store.set(PUSH, { on: true, pid: profile.player_id, endpoint: sub.endpoint, prefs: p });
+      track('push-on'); renderPush();
+      return { ok: true };
+    } catch (e) { toast("This browser couldn't turn on notifications.", 4000); return { error: String(e) }; }
+  }
+  async function pushOff() {
+    const st = store.get(PUSH, null);
+    try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) { /* ignore */ }
+    if (st && st.endpoint) window.SBLadder.pushUnsubscribe(profile, st.endpoint);
+    store.set(PUSH, { on: false, dismissed: true }); track('push-off'); renderPush();
+  }
+  async function pushPref(k, v) { const p = Object.assign({}, pushState().prefs, { [k]: !!v }); return pushOn(p); }
+  // keep the server's copy current (a phone's address can change; a different player may now use this browser)
+  setTimeout(async () => {
+    const st = store.get(PUSH, null);
+    if (!st || !st.on || !pushCan() || Notification.permission !== 'granted' || !profile.handle) return;
+    try {
+      const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+      if (!sub || sub.endpoint !== st.endpoint || st.pid !== profile.player_id) await pushOn(st.prefs);
+    } catch (e) { /* try next time */ }
+  }, 6000);
+  // the ask in Friends: once you have a friend game, while notifications are off and not refused
+  function renderPush() {
+    const a = $('pushAsk'); if (!a) return;
+    const s = pushState(), st = store.get(PUSH, null);
+    a.hidden = !(s.can && !s.on && !s.denied && profile.handle && friendList && friendList.length && !(st && st.dismissed));
+    if (window.SBPhoneSettings) window.SBPhoneSettings();
+  }
+  $('pushAskBtn').onclick = () => pushOn();
+  $('pushAskNo').onclick = () => { store.set(PUSH, Object.assign({}, store.get(PUSH, {}) || {}, { dismissed: true })); track('push-not-now'); renderPush(); };
+  window.SBPush = { state: pushState, on: pushOn, off: pushOff, pref: pushPref };
+  // a notification's link: ?open=puzzle opens today's puzzle
+  if (/[?&]open=puzzle\b/.test(location.search)) {
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    setTimeout(() => { track('push-open-puzzle'); if (welcomeOn) endWelcome(); $('puzzleBtn').click(); }, 1500);
+  }
 
   /* Test hook: start from a given position (used for automated checks; doesn't affect normal play). */
   // v1.7: the phone layout loads after the game is set up (only with ?phone=1 on a phone; see the flag above)
