@@ -313,3 +313,12 @@ Optional phone and computer notifications, off until the player turns them on:
 - **Screens:** an unnamed player's Progress card says what a name gets them, with a Pick a name button; 44 px header buttons on a sideways phone; "⇅ Flip" in the phone's More sheet; "New game" no longer breaks onto two lines on desktop.
 - **Privacy page:** now covers invites, notifications and the per-network limit.
 - Test: `tests/ui/polish_v1121.py`.
+
+## The Android app, and its notifications (v1.13.0)
+
+- **The app** (`app/`): Capacitor 7 around the website's own files (copied by `app/scripts/copy-web.sh`, nothing rebuilt), app ID `studio.spicyflamingo.spellbound`. In the app: the phone's Back button closes what's open and then sends the app to the background; native haptics; dark status bar; no service worker (the files are on the phone); the phone layout. `native.js` does all of this and nothing on the website.
+- **Credits & licence** (`credits.html`, linked from How to play): GPL-3.0 with the source link, Stockfish (GPL-3.0), three.js (MIT), the Lichess puzzle database (CC0).
+- **Notifications in the app** go through Firebase Cloud Messaging: the app registers with Firebase and calls `push_subscribe_app`; the `push` Edge Function sends app phones through Firebase's HTTP v1 API (signing in with the `FCM_SERVICE_ACCOUNT` secret) and browsers through Web Push as before. A tapped notification opens its game. Database: `supabase-update-v1.13.0.sql` (+ verify, rollback). The app's `google-services.json` comes from the `GOOGLE_SERVICES_JSON` GitHub secret at build time, never the repo.
+- **Build and check**: `.github/workflows/android.yml`, started by hand (Actions → Android app → Run workflow). Builds a debug APK and runs `app/test/android_smoke.mjs` on an emulated Pixel (Android 14): opening, phone layout, 3D board after Play, Stockfish, Back button, credits, notifications permission and Firebase address.
+- **Website fix found by the app check**: after the welcome card closes, the 3D board's drawing size is set again (Android's web view could keep a black board).
+- Tests: `tests/push/push_app_v1130.py` (app subscribe, Firebase sign-in checked with the service account's public key, sending, a removed app forgotten).

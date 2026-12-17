@@ -141,6 +141,45 @@ page = await (await device.webView({ pkg: PKG })).page();
 const still = await page.evaluate(() => !!document.querySelector('canvas')).catch(() => false);
 check('5b opening it again comes back to the same game (not restarted)', still);
 await shot(device, 'e_resume');
+// LIVE_PUSH=1 (after the v1.13.0 release only): the whole chain on the live site with two temporary players (sbtest_):
+// C opens a challenge and turns notifications on in the app; the app goes to the background; D accepts the challenge;
+// the notification must appear on this phone, and tapping it must open that game. Cleanup is done afterwards in Supabase.
+if (process.env.LIVE_PUSH === '1') {
+  const K = 'sb_publishable_zT-gV7iMkd6PRbAbU0WGGA_MJBMTk5K', FN = 'https://tudopqkstyfvczkqznfr.supabase.co/functions/v1/friend';
+  const call = (b) => fetch(FN, { method: 'POST', headers: { apikey: K, 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(async (r) => [r.status, await r.json().catch(() => null)]);
+  const T = Date.now().toString(36).slice(-5);
+  const rnd = () => Array.from({ length: 48 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('');
+  const C = { p_player_id: crypto.randomUUID(), p_secret: 'sbtest' + rnd(), p_handle: 'sbtest_c' + T, p_start_rating: 800 };
+  const D = { p_player_id: crypto.randomUUID(), p_secret: 'sbtest' + rnd(), p_handle: 'sbtest_d' + T, p_start_rating: 800 };
+  console.log('LIVE test players', C.p_handle, C.p_player_id, D.p_handle, D.p_player_id);
+  const [s1, g] = await call({ action: 'create', ...C, color: 'w' });
+  console.log('LIVE game', s1, g && g.code);
+  page = await (await device.webView({ pkg: PKG })).page();
+  await page.evaluate((c) => { localStorage.setItem('spellbound.profile', JSON.stringify({ player_id: c.p_player_id, secret: c.p_secret, handle: c.p_handle, start: 800 })); location.reload(); }, C);
+  await sleep(12000);
+  page = await (await device.webView({ pkg: PKG })).page();
+  const on = await page.evaluate(() => window.SBPush.on().then((r) => r, (e) => ({ error: String(e) })));
+  console.log('LIVE notifications on', JSON.stringify(on));
+  check('L1 the app turns notifications on for a live player (Firebase address saved on the server)', on && on.ok, on);
+  adb('shell input keyevent KEYCODE_HOME'); await sleep(2000);
+  const [s2, j] = await call({ action: 'join', ...D, code: g && g.code });
+  console.log('LIVE join', s2, j && j.status);
+  let seen = '';
+  for (let i = 0; i < 30 && !seen; i++) { await sleep(3000); const dump = adb('shell dumpsys notification --noredact'); if (dump.includes('accepted your challenge')) seen = 'yes'; }
+  await screen('L_shade_before');
+  check('L2 "accepted your challenge" arrives on the phone through Firebase', seen === 'yes');
+  if (seen) {
+    adb('shell cmd statusbar expand-notifications'); await sleep(2500); await screen('L_shade');
+    const xml = adb('exec-out uiautomator dump /dev/tty');
+    const m = xml.match(/text="[^"]*accepted your challenge[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+    if (m) { adb(`shell input tap ${Math.round((+m[1] + +m[3]) / 2)} ${Math.round((+m[2] + +m[4]) / 2)}`); }
+    await sleep(9000);
+    page = await (await device.webView({ pkg: PKG })).page();
+    const where = await page.evaluate(() => [location.search, window.SBState ? window.SBState().friend : null]).catch((e) => ['error ' + e, null]);
+    await screen('L_opened');
+    check('L3 tapping it opens that game in the app', !!m && (where[0].includes('g=' + (g && g.code)) || where[1] === true), { tapped: !!m, where });
+  }
+}
 check('6 no errors in the game', errors.length === 0, errors.slice(0, 5));
 console.log(`${RES.filter(Boolean).length} of ${RES.length} passed`);
 await device.close();

@@ -3,6 +3,11 @@
 name: Android app
 on:
   workflow_dispatch:      # by hand only (Actions -> Android app -> Run workflow), so pushes don't start it or send failure emails
+    inputs:
+      live_push:
+        description: 'Also test notifications end to end on the live site (temporary sbtest_ players; clean up afterwards)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -42,4 +47,4 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             adb install -r app/android/app/build/outputs/apk/debug/app-debug.apk
-            cd app && node test/android_smoke.mjs
+            cd app && LIVE_PUSH=${{ inputs.live_push && '1' || '0' }} node test/android_smoke.mjs
