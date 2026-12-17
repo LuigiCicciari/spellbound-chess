@@ -70,6 +70,18 @@ console.log('after Play', JSON.stringify(await diag()));
 const boardLit = (name) => { try { return Number(execSync(`python3 -c "from PIL import Image; im=Image.open('/tmp/${name}.png').convert('L'); w,h=im.size; box=im.crop((int(w*0.1),int(h*0.15),int(w*0.9),int(h*0.55))); px=list(box.getdata()); print(round(100*sum(1 for p in px if p>60)/len(px)))"`).toString().trim()); } catch (e) { return -1; } };
 const lit = boardLit('b_screen_later');
 check('2b after tapping Play on the welcome card, the 3D board is on screen (not black)', lit >= 15, { litPercent: lit });
+// diagnosis: what the game itself drew into its buffer (read right after its own draw in the same frame)
+const drawn = await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => {
+  const c = document.querySelector('#board3d canvas'); const g = c.getContext('webgl2') || c.getContext('webgl');
+  const w = g.drawingBufferWidth, h = g.drawingBufferHeight, px = new Uint8Array(w * h * 4); g.readPixels(0, 0, w, h, g.RGBA, g.UNSIGNED_BYTE, px);
+  let bright = 0, n = 0; for (let i = 0; i < px.length; i += 4 * 97) { n++; if (px[i] + px[i + 1] + px[i + 2] > 180) bright++; } res({ w, h, brightPct: Math.round(100 * bright / n) });
+}))));
+console.log('game buffer after Play', JSON.stringify(drawn));
+const tryFix = async (label, js) => { await page.evaluate(js); await sleep(2500); execSync(`adb exec-out screencap -p > /tmp/fix.png`, { shell: '/bin/bash' }); console.log('remedy', label, 'lit%', boardLit('fix')); };
+await tryFix('window resize event', "window.dispatchEvent(new Event('resize'))");
+await tryFix('canvas hidden then shown', "(async () => { const c = document.querySelector('#board3d canvas'); c.style.display = 'none'; await new Promise((r) => setTimeout(r, 300)); c.style.display = ''; })()");
+await tryFix('canvas 1px smaller', "(() => { const w = document.getElementById('board3d'); w.style.height = (w.clientHeight - 1) + 'px'; })()");
+await page.evaluate(() => { document.getElementById('board3d').style.height = ''; });
 console.log('on top after Play', JSON.stringify(await page.evaluate(() => {
   const pts = [[200, 150], [200, 350], [100, 520], [300, 520], [50, 640]];
   const desc = (e) => e ? (e.tagName + (e.id ? '#' + e.id : '') + (e.className && e.className.toString() ? '.' + e.className.toString().split(' ').slice(0, 3).join('.') : '')) : null;
