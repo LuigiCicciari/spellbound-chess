@@ -67,6 +67,14 @@ await shot(device, 'b_play');
 await screen('b_screen');
 await sleep(6000); await screen('b_screen_later');
 console.log('after Play', JSON.stringify(await diag()));
+// experiment: does a forced repaint of the board's layer bring it back? (tells a screen-refresh glitch from a game problem)
+await page.evaluate(() => { const c = document.querySelector('#board3d canvas') || document.querySelector('canvas'); c.style.transform = 'translateZ(0)'; });
+await sleep(2500); await screen('b_forced');
+await page.evaluate(() => { const c = document.querySelector('#board3d canvas') || document.querySelector('canvas'); c.style.transform = ''; });
+// and: tap a pawn the normal way (a real touch on the screen) to see the board respond
+const box = await page.evaluate(() => { const c = document.querySelector('#board3d canvas'); const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, devicePixelRatio]; });
+adb(`shell input tap ${Math.round((box[0] + box[2] * 0.56) * box[4])} ${Math.round((box[1] + box[3] * 0.80) * box[4])}`); await sleep(2500);
+await screen('b_tapped');
 const fps = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(Math.round(n / 2)); }; requestAnimationFrame(f); }));
 console.log('frames per second on the emulator (software graphics):', fps);
 // Back button: open the Progress sheet, Back closes it
