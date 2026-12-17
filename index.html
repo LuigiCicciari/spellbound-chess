@@ -31,7 +31,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.12.0">
+  <link rel="stylesheet" href="style.css?v=1.12.1">
 </head>
 <body>
   <div class="app" id="app">
@@ -104,7 +104,7 @@
           <div class="today-row">
             <div class="tc"><b id="twStreak">🔥 0</b><span>DAY STREAK</span></div>
             <div class="tc"><b id="twRunes">✦ 0</b><span>RUNES</span></div>
-            <div class="tc" title="Embers relight your streak flame after a missed day"><b id="twShields"><i class="ember-ico" aria-hidden="true"></i> 0/2</b><span>EMBERS</span></div>
+            <div class="tc" title="Embers relight your streak flame after a missed day"><b id="twShields"><i class="ember-ico" aria-hidden="true"></i> 0/2</b><span>STREAK SAVERS</span></div>
           </div>
           <div class="today-mid"><button type="button" class="link today-quests" id="twQuests">📜 Quests 0/3 · 🏅 Badges 0/16</button><button type="button" class="btn" id="twBuy">🛍 Shop</button></div>
           <div class="today-foot"><span class="small" id="twNote"></span><span class="today-btns"><button type="button" class="link" id="twSave" hidden title="Pick a name so your runes and streak are saved online">Save online</button><button type="button" class="link" id="twHelp" aria-label="How runes work">?</button></span></div>
@@ -121,6 +121,10 @@
             <span class="record" id="record">W 0 · D 0 · L 0</span>
           </div>
           <div class="sub" id="ratingSub">Finish a game to get your rating</div>
+          <div class="name-invite" id="nameInvite" hidden>
+            <p>Pick a name to get a rating, keep your runes and streak on any device, and appear on the leaderboard. No sign-up.</p>
+            <button type="button" class="btn primary" id="nameInviteBtn">Pick a name</button>
+          </div>
           <svg class="spark" id="spark" viewBox="0 0 440 50" preserveAspectRatio="none" aria-hidden="true"></svg>
         </section>
 
@@ -177,12 +181,12 @@
             <button id="newBtn" class="btn primary">New game</button>
             <button id="drawBtn" class="btn">Draw?</button>
             <button id="resignBtn" class="btn">Resign</button>
-            <button id="flipBtn" class="btn" title="Flip board" aria-label="Flip board">⇅</button>
+            <button id="flipBtn" class="btn" title="Flip the board" aria-label="Flip the board">⇅<span class="flip-label"> Flip</span></button>
           </div>
           <div class="row buttons casual-tools" id="casualRow">
             <button id="takebackBtn" class="btn" title="Take back your last move">↶ Undo</button>
             <button id="sfHintBtn" class="btn" title="Show the best move">✦ Hint</button>
-            <button id="dangerBtn" class="btn toggle" aria-pressed="true" title="Mark your pieces that are attacked and undefended, or attacked by a cheaper piece">◎ Danger</button>
+            <button id="dangerBtn" class="btn toggle" aria-pressed="true" title="Mark your pieces that are at risk: attacked and undefended, or attacked by a cheaper piece">◎ At risk</button>
           </div>
           <div class="row buttons secondary">
             <button id="watchBtn" class="btn" title="Watch the computer play itself">▶ Watch</button>
@@ -262,14 +266,14 @@
       <div class="small" id="reportSub"></div>
       <div class="report-stats" id="reportStats"></div>
       <figure class="report-chart">
-        <figcaption>How the battle shifted <span class="small">· White's winning chances after each move (Stockfish)</span></figcaption>
+        <figcaption>How the battle shifted <span class="small">· White's winning chances after each move, judged by Stockfish (the chess engine)</span></figcaption>
         <svg id="reportChart" viewBox="0 0 600 150" role="img" aria-label="Winning chances chart"></svg>
       </figure>
       <div class="small" id="reportProgress" aria-live="polite"></div>
       <div class="report-moments" id="reportMoments"></div>
-      <p class="small report-note">Accuracy is based on Lichess's method: each move scores 100% if it keeps your winning chances and less the more it lowers them; a move that costs 10+ points of winning chance is an inaccuracy, 20+ a mistake, 30+ a blunder. ★ marks a move that matched Stockfish's first choice at an important moment.</p>
+      <p class="small report-note">Accuracy is based on Lichess's method: each move scores 100% if it keeps your winning chances and less the more it lowers them; a move that costs 10+ points of winning chance is an inaccuracy, 20+ a mistake, 30+ a blunder. ★ marks a move that matched the engine's first choice at an important moment.</p>
       <div class="dialog-buttons">
-        <button class="btn" id="copyPgn">Copy PGN</button>
+        <button class="btn" id="copyPgn" title="Copy the moves in PGN, the standard chess format">Copy moves</button>
         <a class="btn" id="lichessLink" target="_blank" rel="noopener">Open in Lichess ↗</a>
         <button class="btn primary" id="reportClose">Close</button>
       </div>
@@ -385,7 +389,7 @@
       <div id="helpShort">
         <ul>
           <li>Tap one of your pieces, then a glowing square. Your stone warriors do the rest.</li>
-          <li>Start in <b>Casual</b>: undo, hints and danger warnings. Switch to <b>Rated</b> when you want to climb the leaderboard.</li>
+          <li>Start in <b>Casual</b>: undo, hints and warnings when a piece is at risk. Switch to <b>Rated</b> when you want to climb the leaderboard.</li>
           <li>Try today's <b>🧩 puzzle</b>: one position a day, the same for everyone.</li>
         </ul>
         <p><button class="btn primary" type="button" id="helpLearn">📖 New to chess? 2-minute tutorial</button></p>
@@ -395,7 +399,7 @@
         <li>Click one of your pieces, then click a glowing square. You can also drag, or type moves like <b>Nf3</b>.</li>
         <li>Just want to see the battles? Press <b>▶ Watch</b>.</li>
         <li>After a game, open the <b>📜 Battle report</b>: a chart of who was winning, your accuracy, your biggest mistakes with the better move, and your best move replayed.</li>
-        <li><b>Casual</b> is for practice: take moves back, ask for a hint, and see which of your pieces are in danger (attacked and undefended, or attacked by a cheaper piece). <b>Rated</b> games count on the leaderboard, with no takebacks or hints. The mode is fixed once a game starts.</li>
+        <li><b>Casual</b> is for practice: take moves back, ask for a hint, and see which of your pieces are at risk (attacked and undefended, or attacked by a cheaper piece). <b>Rated</b> games count on the leaderboard, with no takebacks or hints. The mode is fixed once a game starts.</li>
         <li>Pick a computer level. Each level is 400 rating points stronger than the last; levels 4–7 are powered by Stockfish. Beating stronger stones earns more rating.</li>
         <li>The first time you finish a game, pick a name and how well you play; after that, rated games save to the <b>Leaderboard</b> automatically. You start even with the matching level (400, 800 or 1200). Ratings here come from games against the computer, so they're close to, but not the same as, chess.com or lichess ratings.</li>
         <li>Turn on the <b>Clock</b> for timed games; running out of time loses (unless the other side can't checkmate, then it's a draw).</li>
@@ -415,7 +419,7 @@
       <div class="result-title" id="pzIntroTitle">How the daily puzzle works</div>
       <ul>
         <li>The stones make a move. Then it's your turn: find the <b>best move</b> for your side.</li>
-        <li>Only the winning move is accepted. A wrong move bounces back and counts as a slip, so just try again.</li>
+        <li>Only the winning move is accepted. A wrong move bounces back and counts as a mistake, so just try again.</li>
         <li>It may take 2 or 3 moves in a row. The stones answer each one.</li>
         <li>Stuck? After a few tries a <b>Hint</b> button shows which piece to move, and <b>Solution</b> plays it out.</li>
       </ul>
@@ -454,25 +458,25 @@
   </div>
   <div class="update-bar" id="updateBar" role="status" hidden>A new version of Spellbound Chess is ready. <button class="btn primary" id="updateBtn">Reload</button><button class="btn" id="updateLater" aria-label="Not now">Later</button></div>
 
-  <script src="config.js?v=1.12.0"></script>
-  <script src="rules.js?v=1.12.0"></script>
-  <script src="openings.js?v=1.12.0"></script>
-  <script src="engine.js?v=1.12.0"></script>
-  <script src="audio.js?v=1.12.0"></script>
-  <script src="render.js?v=1.12.0"></script>
-  <script src="account.js?v=1.12.0"></script>
-  <script src="ladder.js?v=1.12.0"></script>
-  <script src="sf.js?v=1.12.0"></script>
+  <script src="config.js?v=1.12.1"></script>
+  <script src="rules.js?v=1.12.1"></script>
+  <script src="openings.js?v=1.12.1"></script>
+  <script src="engine.js?v=1.12.1"></script>
+  <script src="audio.js?v=1.12.1"></script>
+  <script src="render.js?v=1.12.1"></script>
+  <script src="account.js?v=1.12.1"></script>
+  <script src="ladder.js?v=1.12.1"></script>
+  <script src="sf.js?v=1.12.1"></script>
   <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js?v=0.170.0" } }</script>
   <script type="module">
     // Load the 3D board if the browser can; otherwise the flat board is used.
     try {
       // one retry with a fresh address: right after an update the web host can briefly answer with an error page
       const load = (u) => Promise.race([import(u), new Promise((_, no) => setTimeout(() => no(new Error('the 3D files took too long to load')), 15000))]);
-      try { await load('./render3d.js?v=1.12.0'); }
-      catch (e1) { await new Promise((r) => setTimeout(r, 1500)); await load('./render3d.js?v=1.12.0&retry=' + Date.now()); }
+      try { await load('./render3d.js?v=1.12.1'); }
+      catch (e1) { await new Promise((r) => setTimeout(r, 1500)); await load('./render3d.js?v=1.12.1&retry=' + Date.now()); }
     } catch (e) { window.SB3DError = (e && e.message) || String(e); console.warn('Spellbound Chess: 3D board unavailable, using the flat board.', e); }
-    const s = document.createElement('script'); s.src = 'main.js?v=1.12.0'; document.body.appendChild(s);
+    const s = document.createElement('script'); s.src = 'main.js?v=1.12.1'; document.body.appendChild(s);
   </script>
   <!-- Anonymous visit counter (GoatCounter: no cookies, no personal data, no consent banner needed). -->
   <script data-goatcounter="https://spellbound.goatcounter.com/count" data-goatcounter-settings='{"allow_frame": true}' async src="https://gc.zgo.at/count.js"></script>

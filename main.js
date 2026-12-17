@@ -230,7 +230,7 @@
   }
   function noteDanger() {
     const d = dangerSquares();
-    if (d.length) $('status').textContent += ` · ⚠ ${d.length} piece${d.length > 1 ? 's' : ''} in danger`;
+    if (d.length) $('status').textContent += ` · ⚠ ${d.length} piece${d.length > 1 ? 's' : ''} at risk`;
   }
   function updateMode() {
     const started = game.sanHistory.length > 0 && !watching && phase !== 'over' && phase !== 'review';
@@ -288,7 +288,7 @@
     const kind = puzzle ? 'puzzle' : watching ? 'watching' : friend ? 'friend' : (mode === 'rated' ? 'rated' : 'casual');
     chip.textContent = kind === 'puzzle' ? 'Puzzle' : kind === 'watching' ? 'Watching' : kind === 'friend' ? `vs ${friend.opp}` : kind === 'rated' ? 'Rated' : 'Casual';
     chip.className = `mode-chip ${kind}`;
-    chip.title = kind === 'friend' ? 'Friend game: moves are saved, play whenever you have time. Not rated.' : kind === 'rated' ? 'This game counts on the leaderboard' : kind === 'casual' ? 'Practice game: undo, hints and danger warnings, not rated' : '';
+    chip.title = kind === 'friend' ? 'Friend game: moves are saved, play whenever you have time. Not rated.' : kind === 'rated' ? 'This game counts on the leaderboard' : kind === 'casual' ? 'Practice game: undo, hints and warnings when a piece is at risk, not rated' : '';
   }
 
   function updateButtons() {
@@ -973,7 +973,7 @@
     welcomeOn = true; document.body.classList.add('welcome');
     const c = document.createElement('div'); c.className = 'welcome-card'; c.id = 'welcomeCard'; c.setAttribute('role', 'dialog'); c.setAttribute('aria-label', 'Welcome');
     c.innerHTML = `<div class="wc-title">Stone armies that really fight</div>
-      <div class="wc-sub">${window.SBPhone ? 'Tap a piece, then a glowing square.' : 'You lead the pale army. Tap a piece, then a glowing square.'}</div>
+      <div class="wc-sub">${window.SBPhone ? 'Tap a piece, then a glowing square.' : 'You play White, the pale army. Tap a piece, then a glowing square.'}</div>
       <button type="button" class="btn primary wc-play">Play</button>
       <div class="wc-links"><button type="button" class="link wc-puzzle">🧩 ${window.SBPhone ? 'Puzzle' : "Today's puzzle"}</button>${window.SBPhone && !store.get('spellbound.tutorialDone', false) ? '<button type="button" class="link wc-learn">📖 Learn</button>' : ''}<button type="button" class="link wc-watch"${window.SBPhone && !store.get('spellbound.tutorialDone', false) ? ' hidden' : ''}>▶ ${window.SBPhone ? 'Watch' : 'Watch a battle'}</button>${!profile.handle && window.SBLadder.isLiveConfigured() ? '<button type="button" class="link wc-rated">🏆 Play rated</button>' : ''}</div>${window.SBPhone || store.get('spellbound.tutorialDone', false) ? '' : '<button type="button" class="link wc-learn">📖 New to chess? Learn in 2 minutes</button>'}
       <div class="wc-small">Casual practice with undo and hints. No sign-up. Pick a name any time to play Rated and climb the leaderboard.</div>`;
@@ -1190,7 +1190,7 @@
       const better = sanOf(m.i - 1, m.best);
       add(m, kind(m.drop), `${k + 1} · ${kind(m.drop).toUpperCase()}`, `Move ${moveLabel(m.i)} · You played ${m.san}${better && better !== m.san ? ` · better was ${better}` : ''} (winning chances −${Math.round(m.drop)}%)`, 'Review', () => review(m.i, false));
     });
-    if (bestMoment) add(bestMoment, 'best', '★ BEST', `Move ${moveLabel(bestMoment.i)} · ${bestMoment.san}: Stockfish's own first choice${prevDrop(bestMoment) >= 10 ? ', punishing the stones\' slip' : bestMoment.captured ? ', winning material' : ''}`, '▶ Replay', () => review(bestMoment.i, true));
+    if (bestMoment) add(bestMoment, 'best', '★ BEST', `Move ${moveLabel(bestMoment.i)} · ${bestMoment.san}: the top choice of Stockfish (the chess engine)${prevDrop(bestMoment) >= 10 ? ', punishing the stones\' mistake' : bestMoment.captured ? ', winning material' : ''}`, '▶ Replay', () => review(bestMoment.i, true));
     if (!worst.length && !bestMoment) box.innerHTML = '<div class="small">A clean game: no big swings either way.</div>';
   }
 
@@ -1273,7 +1273,7 @@
   $('reviewMine').onclick = () => playLine('mine', false);
   $('reviewBetter').onclick = () => playLine('better', false);
   $('copyPgn').onclick = async () => {
-    try { await navigator.clipboard.writeText(reportPgn()); toast('PGN copied. Paste it into any chess site.'); }
+    try { await navigator.clipboard.writeText(reportPgn()); toast('Moves copied (in PGN, the standard chess format). Paste them into any chess site.'); }
     catch (e) { toast('Copying is blocked here. Use Open in Lichess instead.'); }
   };
   $('lichessLink').onclick = () => { $('lichessLink').href = `https://lichess.org/analysis/pgn/${encodeURIComponent(finalGame().pgn())}?color=${playerColor === 'b' ? 'black' : 'white'}`; };
@@ -1878,6 +1878,8 @@
     renderJoin();
     const me = myStats();
     $('handle').textContent = profile.handle || 'Unnamed player';
+    // v1.12.1: an unnamed player's card says what a name gets them, with the button right there
+    $('nameInvite').hidden = !!profile.handle;
     $('rating').textContent = fmt(me.rating) + (me.games > 0 && me.games < window.SBLadder.PROVISIONAL ? '?' : '');
     const last = me.history[me.history.length - 1];
     const d = last ? last.delta : 0;
@@ -1896,6 +1898,8 @@
     }
     renderSpark(me.history);
   }
+
+  $('nameInviteBtn').onclick = () => { track('name-invite'); $('renameBtn').click(); };
 
   function renderSpark(history) {
     const s = $('spark'); s.innerHTML = '';
@@ -2315,7 +2319,7 @@
         p.t0 = p.resumeAt || Date.now();
         if (!p.practice) store.set(PUZZLE_RUN, { day: p.day, mistakes: p.mistakes, startedAt: p.t0 });
         puzzleTimer = setInterval(() => { if (puzzle && !puzzle.over && puzzle.t0) $('puzzleTimer').textContent = fmtTime(Date.now() - puzzle.t0); }, 250);
-        if (p.mistakes) $('puzzleText').textContent = `🧩 Puzzle #${p.day} · rated ${p.e.rating} · ${p.mistakes} slip${p.mistakes === 1 ? '' : 's'}`;
+        if (p.mistakes) $('puzzleText').textContent = `🧩 Puzzle #${p.day} · rated ${p.e.rating} · ${p.mistakes} mistake${p.mistakes === 1 ? '' : 's'}`;
         if (p.mistakes >= 3) $('puzzleHint').hidden = false;
       }
       phase = 'player'; refreshMarks();
@@ -2348,11 +2352,11 @@
     if (!p.practice) store.set(PUZZLE_RUN, { day: p.day, mistakes: p.mistakes, startedAt: p.t0 });
     clearSelection();
     window.SBAudio.play('thud');
-    setStatus(`Not quite. ${p.mistakes === 1 ? 'Look again: there is something better.' : `Try again (${p.mistakes} slips).`}`);
+    setStatus(`Not quite. ${p.mistakes === 1 ? 'Look again: there is something better.' : `Try again (${p.mistakes} mistakes).`}`);
     showBanner(p.mistakes >= 6 ? 'Not the best move. Stuck? Tap Hint, or Solution to see it.' : p.mistakes >= 3 ? 'Not the best move. Tap Hint if you want help.' : 'Not the best move. Try again.', p.mistakes >= 6 ? 3200 : 2200);
     if (R.shake) R.shake(spec.from);
     if (p.mistakes >= 3) $('puzzleHint').hidden = false;
-    $('puzzleText').textContent = `🧩 Puzzle #${p.day} · ${p.practice ? 'practice' : 'rated ' + p.e.rating} · ${p.mistakes} slip${p.mistakes === 1 ? '' : 's'}`;
+    $('puzzleText').textContent = `🧩 Puzzle #${p.day} · ${p.practice ? 'practice' : 'rated ' + p.e.rating} · ${p.mistakes} mistake${p.mistakes === 1 ? '' : 's'}`;
   }
 
   async function puzzleSolved(mate) {
@@ -2428,7 +2432,7 @@
   }
 
   function shareText(day, rec) {
-    const slips = rec.mistakes === 0 ? 'first try' : `${rec.mistakes} slip${rec.mistakes === 1 ? '' : 's'}`;
+    const slips = rec.mistakes === 0 ? 'first try' : `${rec.mistakes} mistake${rec.mistakes === 1 ? '' : 's'}`;
     const streak = rec.streak || localStreak(day);
     return `Spellbound Chess 🧩 #${day}\n${rec.solved ? `✅ ${slips} · ${fmtTime(rec.ms)}` : '❌ not solved'}${streak > 1 ? `\n🔥 ${streak} days in a row` : ''}\nluigicicciari.github.io/spellbound-chess`;
   }
@@ -2439,7 +2443,7 @@
     $('puzzleSub').textContent = already ? `You've done today's puzzle #${day}. A new one arrives in ${untilNext()}.`
       : `Puzzle #${day} · rated ${e.rating} on Lichess · ${day < puzzleDay() ? 'a new puzzle is out now' : `next puzzle in ${untilNext()}`}`;
     const streak = rec.streak || localStreak(day);
-    const cells = [[rec.solved ? fmtTime(rec.ms) : '—', 'TIME'], [String(rec.mistakes), rec.mistakes === 1 ? 'SLIP' : 'SLIPS'], [`🔥 ${streak}`, 'STREAK']];
+    const cells = [[rec.solved ? fmtTime(rec.ms) : '—', 'TIME'], [String(rec.mistakes), rec.mistakes === 1 ? 'MISTAKE' : 'MISTAKES'], [`🔥 ${streak}`, 'STREAK']];
     if (rec.rank) cells.push([`#${rec.rank}`, `OF ${rec.of} TODAY`]);
     $('puzzleStats').innerHTML = practice ? '' : cells.map(([a, b]) => `<div><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
     $('puzzleShare').hidden = !!practice; $('puzzleShareBtn').hidden = !!practice;
@@ -2465,7 +2469,7 @@
     if (!data) { body.innerHTML = head + `<div class="empty">${window.SBLadder.isLiveConfigured() ? "Couldn't load the puzzle board." : 'Puzzle board needs the online leaderboard.'}</div>`; }
     else if (!data.top.length) body.innerHTML = head + '<div class="empty">Nobody has solved today’s puzzle yet. Be the first.</div>';
     else {
-      const row = (r) => `<tr class="puzzle-row${r.player_id === profile.player_id ? ' me' : ''}"><td class="num">${r.rank}</td><td>${esc(r.handle)}</td><td class="num">${fmtTime(r.ms)}</td><td class="num">${r.mistakes === 0 ? '✓ first try' : r.mistakes + ' slip' + (r.mistakes === 1 ? '' : 's')}</td></tr>`;
+      const row = (r) => `<tr class="puzzle-row${r.player_id === profile.player_id ? ' me' : ''}"><td class="num">${r.rank}</td><td>${esc(r.handle)}</td><td class="num">${fmtTime(r.ms)}</td><td class="num">${r.mistakes === 0 ? '✓ first try' : r.mistakes + ' mistake' + (r.mistakes === 1 ? '' : 's')}</td></tr>`;
       let rows = data.top.map(row).join('');
       if (data.me && !data.top.some((r) => r.player_id === profile.player_id)) rows += row({ ...data.me, ms: Number(data.me.ms), mistakes: Number(data.me.mistakes) });
       body.innerHTML = head + `<table><thead><tr><th class="num">#</th><th>Name</th><th class="num">Time</th><th class="num"></th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -2480,13 +2484,13 @@
     const from = fromUci(p.solution[p.step]).from;
     p.mistakes += 1; p.hints = (p.hints || 0) + 1;
     if (!p.practice) store.set(PUZZLE_RUN, { day: p.day, mistakes: p.mistakes, startedAt: p.t0 });
-    $('puzzleText').textContent = `🧩 Puzzle #${p.day} · ${p.practice ? 'practice' : 'rated ' + p.e.rating} · ${p.mistakes} slip${p.mistakes === 1 ? '' : 's'}`;
+    $('puzzleText').textContent = `🧩 Puzzle #${p.day} · ${p.practice ? 'practice' : 'rated ' + p.e.rating} · ${p.mistakes} mistake${p.mistakes === 1 ? '' : 's'}`;
     showSelection(from);
-    showBanner('Hint: move the highlighted piece. (A hint counts as a slip.)', 3000, true);
+    showBanner('Hint: move the highlighted piece. (A hint counts as a mistake.)', 3000, true);
   };
   async function leavePuzzleOk() {
     if (!puzzle || puzzle.over || puzzle.practice || !puzzle.t0) return true;
-    return confirmBox('Leave the puzzle?', 'You can come back to it today, but the clock keeps running from when you first opened it, and your slips are kept.');
+    return confirmBox('Leave the puzzle?', 'You can come back to it today, but the clock keeps running from when you first opened it, and your mistakes so far still count.');
   }
   $('puzzleExit').onclick = async () => { if (await leavePuzzleOk()) newGame(); };
   $('puzzleShareBtn').onclick = async () => {
@@ -2870,7 +2874,7 @@
      hit areas, white stays light and black stays dark, and only you see your choice (your opponent sees theirs).
      Never sold for money. Named players buy through the server; unnamed players can bank embers in this browser. */
   const SHOP = [
-    { id: 'ember', kind: 'ember', price: SHIELD_COST, name: 'Ember', text: 'Relights your streak flame if you miss a day. Used automatically; hold up to 2.' },
+    { id: 'ember', kind: 'ember', price: SHIELD_COST, name: 'Ember (streak saver)', text: 'Relights your streak flame if you miss a day. Used automatically; hold up to 2.' },
     { id: 'stone-classic', kind: 'stone', price: 0, name: 'Moonstone & Obsidian', text: 'The classic pieces.' },
     { id: 'stone-frost', kind: 'stone', price: 300, name: 'Frost & Deepwater', text: 'Ice-white and midnight blue stone.' },
     { id: 'stone-jade', kind: 'stone', price: 300, name: 'Pale Jade & Forest', text: 'Cream jade and dark green stone.' },

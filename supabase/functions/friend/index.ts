@@ -406,11 +406,19 @@ function serverKey(): string | null {
 
 /* Call a database function; returns its JSON, or throws Refused with the database's own message.
    "too many" / "busy" answers become 429 so the game knows to try again later rather than give up. */
-async function rpc(name: string, args: Record<string, unknown>): Promise<any> {
+/* v1.12.1: the visitor's network address, passed to the database so it can limit how many NEW players one network
+   creates (Cloudflare's header first: it can't be set by the visitor). Only our server's own calls are trusted with it. */
+function clientAddr(req: Request): string {
+  const h = (n: string) => (req.headers.get(n) || '').split(',')[0].trim();
+  return (h('cf-connecting-ip') || h('x-real-ip') || h('x-forwarded-for')).slice(0, 64);
+}
+
+async function rpc(name: string, args: Record<string, unknown>, client = ''): Promise<any> {
   const service = serverKey();
   if (!service) throw new Refused(500, 'server key missing');
   const headers: Record<string, string> = { apikey: service, 'Content-Type': 'application/json' };
   if (service.startsWith('eyJ')) headers.Authorization = `Bearer ${service}`;
+  if (client) headers['x-sb-client'] = client;
   const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/rest/v1/rpc/${name}`, { method: 'POST', headers, body: JSON.stringify(args) });
   const text = await res.text();
   let data: any = null;
@@ -433,6 +441,8 @@ function checkMove(moves: string[], myColor: string, uci: string) {
 }
 
 Deno.serve(async (req) => {
+  const client = clientAddr(req);
+  const call = (n: string, a: Record<string, unknown>) => rpc(n, a, client);
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return reply(405, { message: 'POST only' });
   if ((req.headers.get('apikey') || '') !== PUBLIC_KEY) return reply(401, { message: 'unknown client' });
@@ -450,43 +460,43 @@ Deno.serve(async (req) => {
     switch (b.action) {
       case 'peek':
         if (!code) throw new Refused(400, 'that challenge link is not valid');
-        return reply(200, await rpc('friend_peek', { p_code: code }));
+        return reply(200, await call('friend_peek', { p_code: code }));
       case 'create': {
         const color = ['w', 'b', 'r'].includes(b.color) ? b.color : 'r';
         const rematch = typeof b.rematch_of === 'string' && UUID.test(b.rematch_of) ? b.rematch_of : null;
-        return reply(200, await rpc('friend_create', { ...named, p_color: color, p_rematch_of: rematch }));
+        return reply(200, await call('friend_create', { ...named, p_color: color, p_rematch_of: rematch }));
       }
       case 'join':
         if (!code) throw new Refused(400, 'that challenge link is not valid');
-        return reply(200, await rpc('friend_join', { ...named, p_code: code }));
+        return reply(200, await call('friend_join', { ...named, p_code: code }));
       case 'list':
-        return reply(200, await rpc('friend_list', who));
+        return reply(200, await call('friend_list', who));
       case 'people':
-        return reply(200, await rpc('friend_people', who));
+        return reply(200, await call('friend_people', who));
       case 'challenge': {
         const withGame = typeof b.with_game === 'string' && UUID.test(b.with_game) ? b.with_game : null;
         if (!withGame) throw new Refused(400, 'you can only challenge someone you have played');
         const color = ['w', 'b', 'r'].includes(b.color) ? b.color : 'r';
-        return reply(200, await rpc('friend_challenge', { ...named, p_with_game: withGame, p_color: color }));
+        return reply(200, await call('friend_challenge', { ...named, p_with_game: withGame, p_color: color }));
       }
       case 'get':
         if (!gameId) throw new Refused(400, 'game not found');
-        return reply(200, await rpc('friend_get', { ...who, p_game_id: gameId }));
+        return reply(200, await call('friend_get', { ...who, p_game_id: gameId }));
       case 'resign':
         if (!gameId) throw new Refused(400, 'game not found');
-        return reply(200, await rpc('friend_resign', { ...who, p_game_id: gameId }));
+        return reply(200, await call('friend_resign', { ...who, p_game_id: gameId }));
       case 'draw':
         if (!gameId || !['offer', 'accept', 'decline'].includes(b.draw)) throw new Refused(400, 'bad request');
-        return reply(200, await rpc('friend_draw', { ...who, p_game_id: gameId, p_action: b.draw }));
+        return reply(200, await call('friend_draw', { ...who, p_game_id: gameId, p_action: b.draw }));
       case 'move': {
         const uci = typeof b.uci === 'string' ? b.uci.toLowerCase() : '';
         if (!gameId || !UCI.test(uci) || !Number.isInteger(b.ply)) throw new Refused(400, 'bad move');
-        const g = await rpc('friend_get', { ...who, p_game_id: gameId });
+        const g = await call('friend_get', { ...who, p_game_id: gameId });
         if (g.status !== 'active') throw new Refused(400, 'this game is over');
         if (!g.my_color) throw new Refused(400, 'game not found');
         if (b.ply !== g.ply) throw new Refused(409, 'the game moved on; reload it');
         const end = checkMove(g.moves || [], g.my_color, uci);
-        return reply(200, await rpc('friend_move', { ...who, p_game_id: gameId, p_ply: g.ply, p_uci: uci,
+        return reply(200, await call('friend_move', { ...who, p_game_id: gameId, p_ply: g.ply, p_uci: uci,
           p_result: end ? end.result : null, p_termination: end ? end.reason : null }));
       }
       default:
