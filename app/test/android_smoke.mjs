@@ -82,6 +82,11 @@ await page.evaluate(() => { const c = document.querySelector('#board3d canvas') 
 const box = await page.evaluate(() => { const c = document.querySelector('#board3d canvas'); const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, devicePixelRatio]; });
 adb(`shell input tap ${Math.round((box[0] + box[2] * 0.56) * box[4])} ${Math.round((box[1] + box[3] * 0.80) * box[4])}`); await sleep(2500);
 await screen('b_tapped');
+// experiment: start straight in a game (no welcome card) and look at the board
+await page.evaluate(() => { localStorage.setItem('spellbound.settings', JSON.stringify({ seenHelp: true, level: 1, speed: 'fast', mode: 'casual' })); location.reload(); });
+await sleep(12000); await screen('f_direct');
+await sleep(5000); await screen('f_direct_later');
+
 const fps = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(Math.round(n / 2)); }; requestAnimationFrame(f); }));
 console.log('frames per second on the emulator (software graphics):', fps);
 // Back button: open the Progress sheet, Back closes it
@@ -113,10 +118,6 @@ adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(3000);
 const still = await page.evaluate(() => !!document.querySelector('canvas')).catch(() => false);
 check('5b opening it again comes back to the same game (not restarted)', still);
 await shot(device, 'e_resume');
-// experiment: start straight in a game (no welcome card) and look at the board
-await page.evaluate(() => { localStorage.setItem('spellbound.settings', JSON.stringify({ seenHelp: true, level: 1, speed: 'fast', mode: 'casual' })); location.reload(); });
-await sleep(12000); await screen('f_direct');
-await sleep(5000); await screen('f_direct_later');
 check('6 no errors in the game', errors.length === 0, errors.slice(0, 5));
 console.log(`${RES.filter(Boolean).length} of ${RES.length} passed`);
 await device.close();
