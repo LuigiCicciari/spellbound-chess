@@ -8,6 +8,10 @@ on:
         description: 'Also test notifications end to end on the live site (temporary sbtest_ players; clean up afterwards)'
         type: boolean
         default: false
+      release:
+        description: 'Also build the signed Google Play release (.aab) with the upload key from the build secrets'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -30,6 +34,19 @@ jobs:
         with:
           name: spellbound-chess-debug-apk
           path: app/android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Build the signed release (.aab for Google Play)
+        if: ${{ inputs.release }}
+        env:
+          ANDROID_UPLOAD_KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 }}
+          ANDROID_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        run: bash app/scripts/build-android-release.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.release }}
+        with:
+          name: spellbound-chess-release
+          path: app/out/
       - name: Let the emulator use hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
