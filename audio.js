@@ -95,11 +95,18 @@
   /* v1.11.0 haptics: a small buzz with the same moments as the sounds, on phones whose browser allows it (Android;
      iPhone browsers don't let pages vibrate). Its own switch in Settings; off when the player prefers less motion. */
   const BUZZ = { grind: 8, crack: 26, rumble: [30, 40, 45], thud: [12, 40, 12], chime: 16 };
-  const canBuzz = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+  // In the Android/iPhone app (Capacitor), the phone's own haptics engine: crisper than vibrate(), and it works on iPhone
+  const capH = (() => { try { const C = root.Capacitor; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.Haptics || null; } catch (e) { return null; } })();
+  const NATIVE = { grind: ['impact', 'LIGHT'], crack: ['impact', 'MEDIUM'], rumble: ['impact', 'HEAVY'], thud: ['impact', 'LIGHT'], chime: ['notification', 'SUCCESS'] };
+  const canBuzz = !!capH || (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function');
   let haptics = (() => { try { return localStorage.getItem('spellbound.haptics') !== 'off'; } catch (e) { return true; } })();
   function buzz(name) {
     if (!haptics || !canBuzz || !BUZZ[name]) return;
-    try { if (root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches) return; navigator.vibrate(BUZZ[name]); } catch (e) { /* optional */ }
+    try {
+      if (root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (capH) { const [kind, v] = NATIVE[name]; const p = kind === 'impact' ? capH.impact({ style: v }) : capH.notification({ type: v }); if (p && p.catch) p.catch(() => {}); return; }
+      navigator.vibrate(BUZZ[name]);
+    } catch (e) { /* optional */ }
   }
 
   root.SBAudio = {

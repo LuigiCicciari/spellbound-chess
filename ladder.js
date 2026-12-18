@@ -314,6 +314,9 @@
   const pushSubscribe = (profile, sub, prefs) => inviteRpc('push_subscribe', Object.assign(who(profile), {
     p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth, p_prefs: prefs || null }));
   const pushUnsubscribe = (profile, endpoint) => inviteRpc('push_unsubscribe', Object.assign(who(profile), { p_endpoint: endpoint }));
+  // v1.13.0: the Android/iPhone app's notifications (a Firebase token instead of a browser subscription)
+  const pushSubscribeApp = (profile, token, platform, prefs) => inviteRpc('push_subscribe_app', Object.assign(who(profile), {
+    p_token: token, p_platform: platform, p_prefs: prefs || null }));
 
   /* ---------- daily puzzle (v1.1) ---------- */
   // All writes go through the "puzzle" Edge Function: it checks the solution, and the database keeps the clock.
@@ -384,7 +387,7 @@
     catch (e) { return { error: root.category ? root.category(e) : 'unknown', status: e.status || 0 }; }
   }
 
-  const api = { accountCall, deviceCall, verify, compute, preview, board, levelBoard, save, gameTicket, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, inviteCode, invitePeek, inviteStatus, inviteClaim, pushSubscribe, pushUnsubscribe, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
+  const api = { accountCall, deviceCall, verify, compute, preview, board, levelBoard, save, gameTicket, rename, feedback, deletePlayer, rewardsSync, rewardsBuy, inviteCode, invitePeek, inviteStatus, inviteClaim, pushSubscribe, pushUnsubscribe, pushSubscribeApp, nameAvailable, puzzleStart, puzzleFinish, puzzleBoard, friendCall, START, STARTS, PROVISIONAL, get mode() { return mode; }, isLiveConfigured: live };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SBLadder = api;
 })(typeof window !== 'undefined' ? window : this);

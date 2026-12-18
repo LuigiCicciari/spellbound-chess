@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import ts from '/opt/node22/lib/node_modules/typescript/lib/typescript.js';
 const src = readFileSync(new URL('../../supabase/functions/push/index.ts', import.meta.url), 'utf8');
 writeFileSync('/tmp/push_fn.mjs', ts.transpileModule(src, { compilerOptions: { target: 'es2022', module: 'es2022' } }).outputText);
-const env = { SUPABASE_URL: 'http://db', SUPABASE_SECRET_KEYS: '{"default":"sb_secret_x"}', VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY, VAPID_SUBJECT: 'mailto:test@example.com' };
+const env = { SUPABASE_URL: 'http://db', SUPABASE_SECRET_KEYS: '{"default":"sb_secret_x"}', VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY, VAPID_SUBJECT: 'mailto:test@example.com', FCM_SERVICE_ACCOUNT: process.env.FCM_SERVICE_ACCOUNT, FCM_API_BASE: process.env.FCM_API_BASE };
 globalThis.Deno = { env: { get: (k) => env[k] }, serve: () => {} };
 const realFetch = globalThis.fetch;
 const lit = (v) => v === null || v === undefined ? 'null' : Array.isArray(v) ? `array[${v.map((x) => `'${String(x).replace(/'/g, "''")}'`).join(',')}]::text[]` : typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`;

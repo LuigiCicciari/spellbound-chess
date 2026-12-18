@@ -62,7 +62,7 @@ async def main():
         pg = await c.new_page(); pg.on('pageerror', lambda e: errs.append('embed: ' + str(e)))
         await pg.goto('http://localhost:8766/parent.html'); await pg.wait_for_timeout(9000)
         fr = pg.frames[1] if len(pg.frames) > 1 else None
-        check('6 Tableau embed loads, version 1.12.1', fr is not None and await fr.evaluate("window.SB_CONFIG.appVersion") == '1.12.1')
+        check('6 Tableau embed loads the current version', fr is not None and await fr.evaluate("window.SB_CONFIG.appVersion") == open('config.js').read().split("appVersion: '")[1].split("'")[0])
         await c.close()
         # 7 privacy page mentions notifications, invites and the spam limit
         c = await ctx(viewport={'width': 1000, 'height': 800}); pg = await c.new_page()

@@ -1,0 +1,23 @@
+{
+  "name": "spellbound-chess-app",
+  "private": true,
+  "description": "Spellbound Chess for Android (and later iPhone): the website's game files inside a Capacitor app. GPL-3.0.",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "web": "bash scripts/copy-web.sh",
+    "android": "bash scripts/build-android.sh"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/haptics": "^7.0.0",
+    "@capacitor/push-notifications": "^7.0.0",
+    "@capacitor/splash-screen": "^7.0.0",
+    "@capacitor/status-bar": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^7.0.0"
+  }
+}

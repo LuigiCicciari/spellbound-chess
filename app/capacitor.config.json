@@ -1,0 +1,23 @@
+{
+  "appId": "studio.spicyflamingo.spellbound",
+  "appName": "Spellbound Chess",
+  "webDir": "www",
+  "backgroundColor": "#15161B",
+  "android": {
+    "backgroundColor": "#15161B",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 600,
+      "launchAutoHide": true,
+      "backgroundColor": "#15161B",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#15161B",
+      "overlaysWebView": false
+    }
+  }
+}

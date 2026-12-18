@@ -1,12 +1,14 @@
-// Spellbound Chess: push (Supabase Edge Function), v1.12.0
+// Spellbound Chess: push (Supabase Edge Function), v1.13.0
 //
-// Sends the notifications the database has queued (push_outbox) to the phones that asked for them (push_subs), using
-// the Web Push standard (RFC 8291 message encryption, RFC 8292 VAPID), with nothing but the runtime's own WebCrypto.
+// Sends the notifications the database has queued (push_outbox) to the phones that asked for them (push_subs):
+// browsers through the Web Push standard (RFC 8291 message encryption, RFC 8292 VAPID), and the Android/iPhone app
+// through Firebase Cloud Messaging (HTTP v1, signed in with the FCM_SERVICE_ACCOUNT secret), with nothing but the
+// runtime's own WebCrypto.
 // The database decides what to send and to whom; this only delivers. Anyone may call it: it sends only what is already
 // queued, each message once.
 //
 // Settings (Supabase → Edge Functions → Secrets): VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY (base64url, P-256), VAPID_SUBJECT
-// (mailto: address). Deploy: Edge Functions → Deploy a new function → Via Editor, name it  push , paste this file,
+// (mailto: address); FCM_SERVICE_ACCOUNT (the Firebase service account's JSON key, for the app). Deploy: Edge Functions → Deploy a new function → Via Editor, name it  push , paste this file,
 // Deploy; then in its Settings turn OFF "Verify JWT" (like the friend function).
 
 const enc = new TextEncoder();
@@ -57,6 +59,52 @@ export async function vapidHeader(endpoint: string, pub: string, priv: string, s
   return `vapid t=${head}.${body}.${b64u(sig)}, k=${pub}`;
 }
 
+// ---------- Firebase Cloud Messaging (the app) ----------
+// Google sign-in for servers: a short JWT signed with the service account's RSA key, swapped for an access token (1 hour).
+let fcmAuth: { token: string; until: number; project: string } | null = null;
+function pemToDer(pem: string): Uint8Array {
+  return unb64u(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+}
+export async function fcmAccess(): Promise<{ token: string; project: string } | null> {
+  if (fcmAuth && fcmAuth.until > Date.now() + 60000) return fcmAuth;
+  let sa: Record<string, string>;
+  try { sa = JSON.parse(Deno.env.get('FCM_SERVICE_ACCOUNT') || ''); } catch (_) { return null; }
+  if (!sa || !sa.private_key || !sa.client_email || !sa.project_id) return null;
+  const tokenUri = sa.token_uri || 'https://oauth2.googleapis.com/token';
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64u(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const body = b64u(enc.encode(JSON.stringify({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: tokenUri, iat: now, exp: now + 3600 })));
+  const key = await crypto.subtle.importKey('pkcs8', pemToDer(sa.private_key), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(`${head}.${body}`));
+  const res = await fetch(tokenUri, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=${encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer')}&assertion=${head}.${body}.${b64u(sig)}` });
+  if (!res.ok) throw new Error(`firebase sign-in: ${res.status} ${(await res.text()).slice(0, 160)}`);
+  const j = await res.json();
+  fcmAuth = { token: j.access_token, until: Date.now() + (Number(j.expires_in) || 3600) * 1000, project: sa.project_id };
+  return fcmAuth;
+}
+// one message to one app phone; 'sent', 'gone' (the app was removed or the address is no longer valid) or 'failed'
+export async function sendFcm(endpoint: string, m: { title: string; body: string; url: string; tag: string }): Promise<'sent' | 'gone' | 'failed'> {
+  const auth = await fcmAccess();
+  if (!auth) return 'failed';                                     // the secret isn't set yet: try again later, don't forget the phone
+  const base = Deno.env.get('FCM_API_BASE') || 'https://fcm.googleapis.com';      // tests point this at a stand-in
+  const tag = String(m.tag).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'spellbound';
+  const res = await fetch(`${base}/v1/projects/${auth.project}/messages:send`, { method: 'POST',
+    headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: {
+      token: endpoint.slice(4),
+      notification: { title: m.title, body: m.body },
+      data: { url: String(m.url), tag },
+      android: { priority: 'HIGH', ttl: '86400s', collapse_key: tag, notification: { tag, channel_id: 'moves', icon: 'ic_stat_spellbound', color: '#7FB8D8' } },
+      apns: { headers: { 'apns-collapse-id': tag, 'apns-expiration': String(Math.floor(Date.now() / 1000) + 86400) }, payload: { aps: { sound: 'default', 'thread-id': tag } } },
+    } }) });
+  if (res.ok) return 'sent';
+  const txt = await res.text();
+  if (res.status === 404 || /UNREGISTERED|registration token is not a valid|SENDER_ID_MISMATCH/.test(txt)) return 'gone';
+  if (res.status === 401) fcmAuth = null;                         // sign in again next time
+  return 'failed';
+}
+
 function serverKey(): string | null {
   try { const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}'); const k = keys.default || Object.values(keys)[0]; if (k) return String(k); } catch (_) { /* fall back */ }
   return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || null;
@@ -86,6 +134,11 @@ export async function drain(): Promise<{ messages: number; sent: number; gone: n
       const gone: string[] = [], failed: string[] = [];
       const payload = enc.encode(JSON.stringify({ title: m.title, body: m.body, url: m.url, tag: m.tag }));
       for (const s of m.subs || []) {
+        if (s.kind === 'fcm') {                                     // the app: through Firebase
+          try { const r = await sendFcm(s.endpoint, m); if (r === 'sent') out.sent++; else (r === 'gone' ? gone : failed).push(s.endpoint); }
+          catch (_) { failed.push(s.endpoint); }
+          continue;
+        }
         try {
           const res = await fetch(s.endpoint, { method: 'POST', headers: {
             Authorization: await vapidHeader(s.endpoint, pub, priv, subject), 'Content-Encoding': 'aes128gcm',
