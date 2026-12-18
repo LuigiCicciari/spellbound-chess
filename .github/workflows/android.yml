@@ -8,6 +8,10 @@ on:
         description: 'Also test notifications end to end on the live site (temporary sbtest_ players; clean up afterwards)'
         type: boolean
         default: false
+      screens:
+        description: 'Only take full-size store screenshots (no checks)'
+        type: boolean
+        default: false
       release:
         description: 'Also build the signed Google Play release (.aab) with the upload key from the build secrets'
         type: boolean
@@ -64,4 +68,4 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             adb install -r app/android/app/build/outputs/apk/debug/app-debug.apk
-            cd app && LIVE_PUSH=${{ inputs.live_push && '1' || '0' }} node test/android_smoke.mjs
+            cd app && if [ "${{ inputs.screens }}" = "true" ]; then node test/android_screens.mjs; else LIVE_PUSH=${{ inputs.live_push && '1' || '0' }} node test/android_smoke.mjs; fi
