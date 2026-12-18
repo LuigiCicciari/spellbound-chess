@@ -67,7 +67,10 @@
     // a tapped notification opens its game (or today's puzzle)
     const tapped = PN.addListener('pushNotificationActionPerformed', (a) => {
       const url = a && a.notification && a.notification.data && a.notification.data.url;
-      if (url) { try { location.href = new URL(url, location.href).href; } catch (e) { /* ignore */ } }
+      if (!url) return;
+      try { localStorage.setItem('spellbound.lastTap', JSON.stringify({ url, at: Date.now() })); } catch (e) { /* optional */ }
+      // open it in place once the game is ready (a cold start delivers the tap before main.js has run)
+      setTimeout(() => { if (window.SBOpenLink) { if (!window.SBOpenLink(url)) location.href = new URL(url, location.href).href; } else window.SBNative.pendingLink = url; }, 0);
     });
     if (tapped && typeof tapped.catch === 'function') tapped.catch(() => {});
   }

@@ -175,9 +175,10 @@ if (process.env.LIVE_PUSH === '1') {
     if (m) { adb(`shell input tap ${Math.round((+m[1] + +m[3]) / 2)} ${Math.round((+m[2] + +m[4]) / 2)}`); }
     await sleep(9000);
     page = await (await device.webView({ pkg: PKG })).page();
-    const where = await page.evaluate(() => [location.search, window.SBState ? window.SBState().friend : null]).catch((e) => ['error ' + e, null]);
+    const where = await page.evaluate(() => [location.search, window.SBState ? window.SBState().friend : null, localStorage.getItem('spellbound.lastTap')]).catch((e) => ['error ' + e, null, null]);
     await screen('L_opened');
-    check('L3 tapping it opens that game in the app', !!m && (where[0].includes('g=' + (g && g.code)) || where[1] === true), { tapped: !!m, where });
+    try { console.log('logcat', adb('logcat -d -t 400').split('\n').filter((l) => /Capacitor|chromium|PushNotif|FirebaseMessaging/i.test(l)).slice(-25).join('\n')); } catch (e) { /* optional */ }
+    check('L3 tapping it opens that game in the app (the friend game, not a new one)', !!m && where[1] === true, { tapped: !!m, where });
   }
 }
 check('6 no errors in the game', errors.length === 0, errors.slice(0, 5));

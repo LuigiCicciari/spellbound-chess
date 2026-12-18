@@ -3552,7 +3552,8 @@
     const code = m[1];
     try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
     if (!window.SBLadder.isLiveConfigured()) return;
-    if (profile.handle && store.get(FRIEND_SEEN, false)) {          // one of my own games? open it
+    if (profile.handle) {                                            // one of my own games? open it (v1.13.1: even on a phone
+                                                                     // that never opened Friends, e.g. a new app install)
       const r = await fcall('list');
       const mine = Array.isArray(r) && r.find((g) => g.code === code);
       if (mine) {
@@ -3800,6 +3801,19 @@
     try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
     setTimeout(() => { track('push-open-puzzle'); if (welcomeOn) endWelcome(); $('puzzleBtn').click(); }, 1500);
   }
+  // v1.13.1: the app opens a tapped notification's link in place (no page reload): ?g=CODE or ?open=puzzle
+  window.SBOpenLink = (url) => {
+    let u; try { u = new URL(url, location.href); } catch (e) { return false; }
+    if (u.origin !== location.origin) return false;
+    if (/[?&]g=[A-Za-z0-9]{8}\b/.test(u.search)) {
+      try { history.replaceState(null, '', u.pathname + u.search); } catch (e) { /* ignore */ }
+      if (welcomeOn) endWelcome();
+      track('push-open-game'); handleFriendLink(); return true;
+    }
+    if (/[?&]open=puzzle\b/.test(u.search)) { track('push-open-puzzle'); if (welcomeOn) endWelcome(); $('puzzleBtn').click(); return true; }
+    return false;
+  };
+  if (window.SBNative && window.SBNative.pendingLink) { const l = window.SBNative.pendingLink; window.SBNative.pendingLink = null; setTimeout(() => window.SBOpenLink(l), 1200); }
 
   /* Test hook: start from a given position (used for automated checks; doesn't affect normal play). */
   // v1.7: the phone layout loads after the game is set up (only with ?phone=1 on a phone; see the flag above)
