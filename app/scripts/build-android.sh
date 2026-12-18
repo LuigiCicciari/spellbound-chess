@@ -17,6 +17,15 @@ if ! grep -q default_notification_icon "$MANIFEST"; then
   mkdir -p android/app/src/main/res/values
   printf '<?xml version="1.0" encoding="utf-8"?>\n<resources><color name="sb_notification">#7FB8D8</color></resources>\n' > android/app/src/main/res/values/sb_colors.xml
 fi
+# Android 15+ draws the status and navigation bars over the app window: make that window the game's dark colour
+# (otherwise the strips behind the bars are white), with light icons on it
+STYLES=android/app/src/main/res/values/styles.xml
+if ! grep -q sb_window "$STYLES"; then
+  sed -i 's#<style name="AppTheme.NoActionBar"\([^>]*\)>#<style name="AppTheme.NoActionBar"\1>\n        <item name="android:windowBackground">@color/sb_window</item>\n        <item name="android:windowLightStatusBar">false</item>\n        <item name="android:windowLightNavigationBar">false</item>#' "$STYLES"
+  sed -i 's#<style name="AppTheme"\([^>]*\)>#<style name="AppTheme"\1>\n        <item name="android:windowBackground">@color/sb_window</item>#' "$STYLES"
+  printf '<?xml version="1.0" encoding="utf-8"?>\n<resources><color name="sb_window">#15161B</color></resources>\n' > android/app/src/main/res/values/sb_window.xml
+  echo "--- styles.xml"; cat "$STYLES"
+fi
 npx cap sync android
 cd android && chmod +x gradlew && ./gradlew --no-daemon assembleDebug
 ls -la app/build/outputs/apk/debug/

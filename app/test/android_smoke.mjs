@@ -58,6 +58,19 @@ if (hasPush) {
 }
 await shot(device, 'a_start');
 await screen('a_screen');
+// Android 16 (target SDK 36) draws apps edge to edge: the game must keep its header and tab bar clear of the phone's bars
+const tsdk = (adb(`shell dumpsys package ${PKG}`).match(/targetSdk=(\d+)/) || [])[1];
+const edges = await page.evaluate(() => {
+  const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);bottom:env(safe-area-inset-bottom,0px);left:0;width:1px;pointer-events:none';
+  document.body.appendChild(probe); const r = probe.getBoundingClientRect(); probe.remove();
+  const css = getComputedStyle(document.documentElement);
+  const head = document.querySelector('.top, header'), tabs = document.getElementById('phTabs');
+  return { innerH: innerHeight, screenH: screen.height, safeTop: Math.round(r.top), safeBottom: Math.round(innerHeight - r.bottom),
+    capTop: css.getPropertyValue('--safe-area-inset-top').trim(), capBottom: css.getPropertyValue('--safe-area-inset-bottom').trim(),
+    headTop: head ? Math.round(head.getBoundingClientRect().top) : null, tabsBottom: tabs ? Math.round(tabs.getBoundingClientRect().bottom) : null };
+});
+console.log('edges', JSON.stringify({ tsdk, ...edges }));
+check('8 the app targets Android 16 (SDK 36), as Google Play requires for new apps', Number(tsdk) >= 36, tsdk);
 const gl = await page.evaluate(() => { const c = document.createElement('canvas'); const g = c.getContext('webgl2') || c.getContext('webgl'); const d = g && g.getExtension('WEBGL_debug_renderer_info');
   return { webgl: !!g, renderer: g ? g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER) : null, board3d: !document.getElementById('board3d').hidden, err: window.SB3DError || null }; });
 console.log('gl', JSON.stringify(gl));
