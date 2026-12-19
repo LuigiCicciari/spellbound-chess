@@ -493,6 +493,23 @@ Deno.serve(async (req) => {
     const dup = await fetch(q, { headers });
     if (dup.ok) { const rows = await dup.json(); if (rows.length) return reply(200, { ...rows[0], duplicate: true }); }
   } catch { /* no duplicate check: save normally */ }
+  // v1.13.3: one ticket, one game. A save sent again after that window (its answer was lost and the app was reopened
+  // later) finds its game through the ticket, which submit_game_v2 marks used in the same transaction as it saves the
+  // game (used_at = the game's created_at), instead of saving a second, uncounted copy in the player's history.
+  if (clean.p_ticket) {
+    try {
+      const pid = encodeURIComponent(String(clean.p_player_id));
+      const tq = await fetch(`${url}/rest/v1/game_tickets?select=used_at&ticket=eq.${clean.p_ticket}&player_id=eq.${pid}&limit=1`, { headers });
+      const t = tq.ok ? await tq.json() : [];
+      if (t.length && t[0].used_at) {
+        const gq = await fetch(`${url}/rest/v1/games?select=rating_before,rating_after,counted,not_counted_reason&player_id=eq.${pid}` +
+          `&created_at=eq.${encodeURIComponent(t[0].used_at)}&limit=1`, { headers });
+        const g = gq.ok ? await gq.json() : [];
+        if (g.length) return reply(200, { rating_before: g[0].rating_before, rating_after: g[0].rating_after, counted: g[0].counted,
+                                          reason: g[0].not_counted_reason, duplicate: true });
+      }
+    } catch { /* no ticket check: save normally */ }
+  }
   const res = await fetch(`${url}/rest/v1/rpc/submit_game_v2`, { method: 'POST', headers, body: JSON.stringify(clean) });
   const text = await res.text();
   return new Response(text, { status: res.status, headers: { ...cors, 'Content-Type': 'application/json' } });
