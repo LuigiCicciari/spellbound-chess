@@ -277,12 +277,14 @@ adb('shell svc wifi enable'); adb('shell svc data enable'); await sleep(6000);
 // ---------- rendering cost (review item 3). The emulator draws with software graphics (SwiftShader), so the
 // numbers are for comparing states here, not phone battery or GPU figures: those need a real phone.
 const pid = () => adb(`shell pidof ${PKG}`).trim().split(/\s+/)[0];
-const cpuTicks = () => { const f = adb(`shell cat /proc/${pid()}/stat`).split(') ')[1].split(' '); return +f[11] + +f[12]; };   // utime + stime, 1/100 s
+// the app and its WebView renderer (a separate process); the emulator's graphics run on the host and aren't counted
+const pids = () => adb('shell ps -A -o PID,NAME').split('\n').filter((l) => l.includes(PKG) || /sandboxed_process|webview/i.test(l)).map((l) => l.trim().split(/\s+/)[0]).filter((x) => /^\d+$/.test(x));
+const cpuTicks = () => pids().reduce((sum, id) => { try { const f = adb(`shell cat /proc/${id}/stat`).split(') ')[1].split(' '); return sum + +f[11] + +f[12]; } catch (e) { return sum; } }, 0);   // utime + stime, 1/100 s
 const pss = () => { const m = adb(`shell dumpsys meminfo ${PKG}`).match(/TOTAL PSS:\s*(\d+)|TOTAL\s+(\d+)/); return m ? Math.round((+(m[1] || m[2])) / 1024) : -1; };
 const fpsNow = (ms = 3000) => page.evaluate((ms) => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < ms) requestAnimationFrame(f); else res(Math.round(n * 1000 / ms)); }; requestAnimationFrame(f); }), ms).catch(() => -1);
 const cpuOver = async (ms) => { const a = cpuTicks(); await sleep(ms); return +((cpuTicks() - a) / (ms / 10)).toFixed(1); };   // % of one core
 await fresh();
-const perf = { memStart: pss() };
+const perf = { memStart: pss(), processes: adb('shell ps -A -o PID,NAME').split('\n').filter((l) => l.includes(PKG) || /sandboxed_process|webview/i.test(l)).map((l) => l.trim()).join(' ; ') };
 perf.idleFps = await fpsNow();
 perf.idleCpuPct = await cpuOver(30000);
 // a capture: a fresh position where White takes on d5 (close-up and rubble included)
