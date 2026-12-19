@@ -8,5 +8,5 @@ window.SB_CONFIG = {
   supabaseAnonKey: 'sb_publishable_zT-gV7iMkd6PRbAbU0WGGA_MJBMTk5K',  // your Publishable key, e.g. 'sb_publishable_...'
   // v1.12.0: the public half of the notification key (the private half lives only in Supabase's Edge Function secrets)
   vapidPublicKey: 'BJorBkruPRyUDPk3Q9LRrwwRkUWVft4EVqWvxWxOIS0FcfpUFGssn_wGEgjWh-W8wPRqV7KaPLdKwgVKVOnk3bQ',
-  appVersion: '1.13.1',
+  appVersion: '1.13.2',
 };
