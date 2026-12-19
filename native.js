@@ -37,13 +37,11 @@
   const PN = P.PushNotifications;
   if (PN) {
     let perm = 'prompt';
-    // a listener that hears one answer and then stops (the plugin may hand back its handle at once or as a promise)
-    const once = (ev) => new Promise((res) => {
-      let h = null, done = false;
-      const r = PN.addListener(ev, (x) => { done = true; if (h && h.remove) h.remove(); res(x); });
-      const keep = (x) => { h = x; if (done && h && h.remove) h.remove(); };
-      if (r && typeof r.then === 'function') r.then(keep, () => {}); else keep(r);
-    });
+    // v1.13.2: stop listening, whether the plugin handed back its handle at once or as a promise
+    const drop = (h) => {
+      if (h && typeof h.then === 'function') h.then((x) => { if (x && x.remove) x.remove(); }, () => {});
+      else if (h && h.remove) h.remove();
+    };
     window.SBNative.push = {
       get permission() { return perm; },
       async check() { try { perm = (await PN.checkPermissions()).receive; } catch (e) { /* keep */ } return perm; },
@@ -51,12 +49,22 @@
       async token() {                                                  // the phone's Firebase address; one retry (Google services can hiccup)
         try { return await this.tokenOnce(); } catch (e) { await new Promise((r) => setTimeout(r, 4000)); return this.tokenOnce(); }
       },
-      tokenOnce() {
+      // one try: the first answer (address, error or no answer in time) wins, and both listeners and the timer are
+      // always removed, so a retry never leaves an old listener behind (v1.13.2)
+      tokenOnce(ms = 20000) {
         return new Promise((res, rej) => {
-          const t = setTimeout(() => rej(new Error('no answer from Firebase')), 20000);
-          once('registration').then((x) => { clearTimeout(t); res(x.value); });
-          once('registrationError').then((e) => { clearTimeout(t); rej(new Error((e && e.error) || 'registration failed')); });
-          PN.register().catch((e) => { clearTimeout(t); rej(e); });
+          let settled = false;
+          const handles = [];
+          const finish = (ok, v) => {
+            if (settled) return;
+            settled = true; clearTimeout(t); handles.splice(0).forEach(drop);
+            if (ok) res(v); else rej(v);
+          };
+          const t = setTimeout(() => finish(false, new Error('no answer from Firebase')), ms);
+          const listen = (ev, fn) => { const h = PN.addListener(ev, fn); if (settled) drop(h); else handles.push(h); };
+          listen('registration', (x) => finish(true, x && x.value));
+          listen('registrationError', (e) => finish(false, new Error((e && e.error) || 'registration failed')));
+          Promise.resolve().then(() => PN.register()).catch((e) => finish(false, e instanceof Error ? e : new Error(String(e))));
         });
       },
       async off() { try { await PN.unregister(); } catch (e) { /* already off */ } },

@@ -869,19 +869,25 @@
   });
 
   /* ---------- buttons ---------- */
-  $('newBtn').onclick = async () => {
+  // v1.13.2: straightOn (the phone's New game sheet, where the next game was already chosen): after a confirmed
+  // resignation is recorded, the next game starts at once. Explicit, not timed: if the question closed any other way
+  // (No, Back, or the game ended by itself meanwhile), nothing starts and that game's result stays on screen.
+  async function askNewGame(straightOn) {
     if (friend) { const f = friend; newGame(); if (f.status === 'active') toast(`Your game with ${f.opp} is saved. Find it under 👥 Play a friend.`, 4000); return; }
     if (puzzle) { if (await leavePuzzleOk()) newGame(); return; }
     if (watching) { newGame(); return; }
     if (['player', 'engine', 'animating', 'intro'].includes(phase) && game.sanHistory.length > 1) {
       const ok = await confirmBox('Abandon this game?', rated() && profile.handle ? 'It counts as a loss on the leaderboard.' : 'It counts as a resignation.');
       if (!ok) return;
-      gameToken++;
+      const tok = ++gameToken;
       await endGame(playerColor === 'w' ? '0-1' : '1-0', 'resign');
+      if (straightOn && tok === gameToken && phase === 'over' && gameOver && gameOver.reason === 'resign') newGame();   // its record was stored (and sent) by endGame
       return;
     }
     newGame();
-  };
+  }
+  $('newBtn').onclick = () => askNewGame(false);
+  window.SBNewGame = () => askNewGame(true);
   $('resignBtn').onclick = async () => {
     if (!['player', 'engine', 'animating'].includes(phase)) return;
     if (friend) { friendResign(); return; }
