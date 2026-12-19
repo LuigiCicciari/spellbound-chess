@@ -10,6 +10,16 @@ const check = (n, ok, info = '') => { RES.push(!!ok); console.log((ok ? 'PASS ' 
 const adb = (c) => execSync('adb ' + c, { encoding: 'utf8' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let page;
+// the app's current page; after a navigation or a restart the old page object can be stale, so try a few times
+async function fresh(tries = 5) {
+  for (let i = 0; i < tries; i++) {
+    try { const p = await (await device.webView({ pkg: PKG }, { timeout: 20000 })).page(); await p.evaluate(() => 1); return (page = p); }
+    catch (e) { await sleep(1500); }
+  }
+  return page;
+}
+const front = () => adb('shell dumpsys activity activities').split('\n').filter((l) => /topResumedActivity|mResumedActivity|ResumedActivity:/.test(l)).join(' ').trim();
+const appAlive = () => { try { return adb(`shell pidof ${PKG}`).trim().length > 0; } catch (e) { return false; } };
 async function screen(name) {                 // the real phone screen (status bar, 3D board and all), shrunk to 360 px wide
   try {
     execSync(`adb exec-out screencap -p > /tmp/${name}.png`, { shell: '/bin/bash' });
@@ -141,7 +151,7 @@ const credits = await page.evaluate(() => [location.pathname, document.body.inne
 await shot(device, 'd_credits');
 check('4 Credits & licence opens inside the app: GPL-3.0, Stockfish, source link', credits[0].endsWith('credits.html') && credits[1] && credits[2], credits);
 adb('shell input keyevent 4'); await sleep(4000);
-page = await (await device.webView({ pkg: PKG })).page();               // leaving a page can hand the test a new page object
+await fresh();                                                            // leaving a page can hand the test a new page object
 const back = await page.evaluate(() => [location.pathname, !!document.querySelector('canvas')]).catch((e) => ['error ' + e, false]);
 check('4b Back from Credits returns to the game', /\/(index\.html)?$/.test(back[0]) && back[1], back);
 // with nothing open, Back puts the app in the background (it does not close it or lose the game)
@@ -150,7 +160,7 @@ adb('shell input keyevent 4'); await sleep(2000);
 const focus = adb('shell dumpsys window').split('\n').filter((l) => /mCurrentFocus|mFocusedApp/.test(l)).join(' | ');
 check('5 Back with nothing open sends the app to the background', !focus.includes(PKG), focus);
 adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(3000);
-page = await (await device.webView({ pkg: PKG })).page();
+await fresh();
 const still = await page.evaluate(() => !!document.querySelector('canvas')).catch(() => false);
 check('5b opening it again comes back to the same game (not restarted)', still);
 await shot(device, 'e_resume');
@@ -194,6 +204,104 @@ if (process.env.LIVE_PUSH === '1') {
     check('L3 tapping it opens that game in the app (the friend game, not a new one)', !!m && where[1] === true, { tapped: !!m, where });
   }
 }
+
+// ---------- v1.13.2 review: external links (the game page goes through native.js; Credits and Privacy are plain pages)
+async function tapLink(where, sel) {          // tap a link inside the app, then see what is on the phone's screen
+  await fresh();
+  if (where && !(await page.evaluate(() => location.pathname)).endsWith(where)) { await page.evaluate((w) => { location.href = w; }, where); await sleep(3000); await fresh(); }
+  try { adb('logcat -c'); } catch (e) { /* optional */ }
+  const ok = await page.evaluate((q) => { const a = document.querySelector(q); if (!a) return false; a.click(); return true; }, sel);
+  await sleep(5000);
+  const top = front();
+  await screen('x_' + sel.replace(/[^a-z]/gi, '').slice(0, 20));
+  let log = ''; try { log = adb('logcat -d -t 300').split('\n').filter((l) => /ActivityNotFound|No Activity found|Capacitor.*(Launch|external|intent)|FATAL/i.test(l)).slice(-6).join(' | '); } catch (e) { /* optional */ }
+  adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(3000);
+  await fresh();
+  const after = await page.evaluate(() => [location.pathname, !!document.querySelector('canvas')]).catch((e) => ['error ' + e, false]);
+  return { found: ok, outside: !top.includes(PKG), top: top.slice(0, 220), alive: appAlive(), after, log };
+}
+const L1 = await tapLink('', 'a[href^="https://github.com/LuigiCicciari"]');
+check('X1 game page: an outside link (GitHub) opens outside the app, and the game is still there afterwards', L1.found && L1.outside && L1.alive && /\/(index\.html)?$/.test(L1.after[0]) && L1.after[1], L1);
+const L2 = await tapLink('credits.html', 'a[href="https://stockfishchess.org/"]');
+check('X2 Credits: an outside link (Stockfish) opens outside the app; Credits is still there afterwards', L2.found && L2.outside && L2.alive && L2.after[0].endsWith('credits.html'), L2);
+const L3 = await tapLink('privacy.html', 'a[href="https://supabase.com/privacy"]');
+check('X3 Privacy: an outside link opens outside the app; Privacy is still there afterwards', L3.found && L3.outside && L3.alive && L3.after[0].endsWith('privacy.html'), L3);
+const L4 = await tapLink('privacy.html', 'a[href^="mailto:"]');
+check('X4 Privacy: the email link does not crash the app or replace the page (opens a mail app if one is installed)', L4.found && L4.alive && L4.after[0].endsWith('privacy.html'), L4);
+const L5 = await tapLink('privacy.html', 'a[href="./"]');
+check('X5 Privacy: "back to the game" stays inside the app', L5.found && !L5.outside && /\/(index\.html)?$/.test(L5.after[0]) && L5.after[1], L5);
+// Privacy and Credits are reachable from the game itself, in the app
+await fresh(); await page.click('#helpBtn'); await sleep(800);
+const hasPriv = await page.evaluate(() => !!document.querySelector('#helpOverlay a[href="privacy.html"], a[href="privacy.html"]'));
+await page.evaluate(() => document.querySelector('a[href="privacy.html"]').click()); await sleep(3000); await fresh();
+const priv = await page.evaluate(() => [location.pathname, document.body.innerText.length > 500]).catch(() => ['', false]);
+check('X6 Privacy opens inside the app from the game', hasPriv && priv[0].endsWith('privacy.html') && priv[1], priv);
+adb('shell input keyevent 4'); await sleep(3000); await fresh();
+
+// ---------- saved progress across an app restart and an app update (install over the top, as Google Play does)
+const keep = async () => { await fresh(); return page.evaluate(() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^spellbound\./.test(k)) o[k] = localStorage.getItem(k); } return o; }); };
+await page.evaluate(() => { localStorage.setItem('spellbound.reviewMarker', 'kept-' + Date.now()); const r = JSON.parse(localStorage.getItem('spellbound.settings') || '{}'); r.level = 3; localStorage.setItem('spellbound.settings', JSON.stringify(r)); });
+const before = await keep();
+adb(`shell am force-stop ${PKG}`); await sleep(1500); adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(12000);
+const afterRestart = await keep();
+const same = (a, b) => Object.keys(a).filter((k) => !/lastSeen|seenAt|\.diag|visits|lastOpen|session/i.test(k)).every((k) => b[k] === a[k]);
+check('R1 after the app is closed and opened again: settings, profile and progress are all still there', before['spellbound.reviewMarker'] && same(before, afterRestart),
+  Object.keys(before).filter((k) => afterRestart[k] !== before[k]));
+const lvl = await page.evaluate(() => document.getElementById('level').value).catch(() => '');
+check('R1b ...and the game uses them (level 3 chosen before the restart)', lvl === '3', lvl);
+let upd = '';
+try { upd = execSync('adb install -r android/app/build/outputs/apk/debug/app-debug.apk', { encoding: 'utf8' }).trim(); } catch (e) { upd = 'install failed ' + String(e).slice(0, 200); }
+adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(12000);
+const afterUpdate = await keep();
+check('R2 after the app is updated (installed over the top): everything is still there', /Success/.test(upd) && same(before, afterUpdate), { upd, changed: Object.keys(before).filter((k) => afterUpdate[k] !== before[k]) });
+await page.evaluate(() => { localStorage.removeItem('spellbound.reviewMarker'); const r = JSON.parse(localStorage.getItem('spellbound.settings') || '{}'); r.level = 1; localStorage.setItem('spellbound.settings', JSON.stringify(r)); });
+
+// ---------- offline: the game itself works with no network; online parts say so instead of failing silently
+adb('shell svc wifi disable'); adb('shell svc data disable'); await sleep(3000);
+adb(`shell am force-stop ${PKG}`); await sleep(1000); adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(14000);
+await fresh();
+const off = await page.evaluate(() => ({ online: navigator.onLine, canvas: !!document.querySelector('canvas'), st: window.SBState && window.SBState(), chip: (document.getElementById('chip') || {}).textContent || '',
+  note: (document.getElementById('ladderNote') || {}).textContent || '', banner: [...document.querySelectorAll('.toast, .offline, [role=status]')].map((x) => x.textContent.trim()).filter(Boolean).slice(0, 3) })).catch((e) => ({ error: String(e) }));
+console.log('offline state', JSON.stringify(off));
+await screen('o_offline');
+check('O1 with no network the app opens and the board is ready to play', off.canvas && off.st && !off.st.over, off);
+let offMoved = false;
+try {
+  await page.evaluate(() => { if (window.SBState().welcome) { const b = document.querySelector('.wc-play, #welcomePlay, .welcome .primary'); if (b) b.click(); } }); await sleep(2500);
+  await page.evaluate(() => { const i = document.getElementById('typeMove'); i.value = 'e4'; document.getElementById('typeForm').requestSubmit(); }); await sleep(8000);
+  offMoved = await page.evaluate(() => window.SBState().moves >= 2);
+} catch (e) { console.log('offline move', String(e).slice(0, 200)); }
+check('O2 offline, you can play a move and the computer answers', offMoved);
+adb('shell svc wifi enable'); adb('shell svc data enable'); await sleep(6000);
+
+// ---------- rendering cost (review item 3). The emulator draws with software graphics (SwiftShader), so the
+// numbers are for comparing states here, not phone battery or GPU figures: those need a real phone.
+const pid = () => adb(`shell pidof ${PKG}`).trim().split(/\s+/)[0];
+const cpuTicks = () => { const f = adb(`shell cat /proc/${pid()}/stat`).split(') ')[1].split(' '); return +f[11] + +f[12]; };   // utime + stime, 1/100 s
+const pss = () => { const m = adb(`shell dumpsys meminfo ${PKG}`).match(/TOTAL PSS:\s*(\d+)|TOTAL\s+(\d+)/); return m ? Math.round((+(m[1] || m[2])) / 1024) : -1; };
+const fpsNow = (ms = 3000) => page.evaluate((ms) => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < ms) requestAnimationFrame(f); else res(Math.round(n * 1000 / ms)); }; requestAnimationFrame(f); }), ms).catch(() => -1);
+const cpuOver = async (ms) => { const a = cpuTicks(); await sleep(ms); return +((cpuTicks() - a) / (ms / 10)).toFixed(1); };   // % of one core
+await fresh();
+const perf = { memStart: pss() };
+perf.idleFps = await fpsNow();
+perf.idleCpuPct = await cpuOver(30000);
+// a capture: a fresh position where White takes on d5 (close-up and rubble included)
+await page.evaluate(() => window.__spellbound.loadFen('rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'w')); await sleep(1500);
+await page.evaluate(() => { const i = document.getElementById('typeMove'); i.value = 'exd5'; document.getElementById('typeForm').requestSubmit(); });
+perf.captureFps = await fpsNow(2500);
+await sleep(6000);
+adb('shell input keyevent KEYCODE_HOME'); await sleep(3000);
+perf.backgroundCpuPct = await cpuOver(30000);
+adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(4000); await fresh();
+perf.afterResumeFps = await fpsNow();
+// a longer session: three minutes open, then memory again (a steady climb would point to a leak)
+await sleep(180000);
+perf.memAfter3min = pss();
+perf.fps3min = await fpsNow();
+console.log('rendering cost', JSON.stringify(perf));
+check('P1 in the background the app uses next to no CPU (drawing stops)', perf.backgroundCpuPct >= 0 && perf.backgroundCpuPct < 3, perf);
+check('P2 back from the background it draws again', perf.afterResumeFps > 5, perf);
+check('P3 after a longer session it is still running, drawing, and memory has not climbed by more than 25%', appAlive() && perf.fps3min > 5 && perf.memAfter3min > 0 && perf.memAfter3min < perf.memStart * 1.25, perf);
 check('6 no errors in the game', errors.length === 0, errors.slice(0, 5));
 console.log(`${RES.filter(Boolean).length} of ${RES.length} passed`);
 await device.close();
