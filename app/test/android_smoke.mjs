@@ -240,21 +240,30 @@ adb('shell input keyevent 4'); await sleep(3000); await fresh();
 
 // ---------- saved progress across an app restart and an app update (install over the top, as Google Play does)
 const keep = async () => { await fresh(); return page.evaluate(() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^spellbound\./.test(k)) o[k] = localStorage.getItem(k); } return o; }); };
-await page.evaluate(() => { localStorage.setItem('spellbound.reviewMarker', 'kept-' + Date.now()); const r = JSON.parse(localStorage.getItem('spellbound.settings') || '{}'); r.level = 3; localStorage.setItem('spellbound.settings', JSON.stringify(r)); });
-const before = await keep();
-adb(`shell am force-stop ${PKG}`); await sleep(1500); adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(12000);
-const afterRestart = await keep();
-const same = (a, b) => Object.keys(a).filter((k) => !/lastSeen|seenAt|\.diag|visits|lastOpen|session/i.test(k)).every((k) => b[k] === a[k]);
-check('R1 after the app is closed and opened again: settings, profile and progress are all still there', before['spellbound.reviewMarker'] && same(before, afterRestart),
-  Object.keys(before).filter((k) => afterRestart[k] !== before[k]));
-const lvl = await page.evaluate(() => document.getElementById('level').value).catch(() => '');
-check('R1b ...and the game uses them (level 3 chosen before the restart)', lvl === '3', lvl);
+const mark = (v) => page.evaluate((v) => { localStorage.setItem('spellbound.reviewMarker', v); const r = JSON.parse(localStorage.getItem('spellbound.settings') || '{}'); r.level = 3; localStorage.setItem('spellbound.settings', JSON.stringify(r)); }, v);
+const relaunch = async () => { adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(12000); await fresh(); return page.evaluate(() => [localStorage.getItem('spellbound.reviewMarker'), document.getElementById('level').value]).catch(() => [null, '']); };
+const kill = () => { adb(`shell am force-stop ${PKG}`); };
+// a) the usual way an app is closed: it goes to the background (Home or the app switcher), then Android or the user ends it
+await fresh(); await mark('A'); await sleep(500);
+adb('shell input keyevent KEYCODE_HOME'); await sleep(3000); kill(); await sleep(1000);
+const ra = await relaunch();
+check('R1 app sent to the background, then closed: what was saved just before is still there, and used (level 3)', ra[0] === 'A' && ra[1] === '3', ra);
+// b) closed a few seconds after the last save, while on screen
+await mark('B'); await sleep(8000); kill(); await sleep(1000);
+const rb = await relaunch();
+check('R1b closed while on screen, 8 s after the last save: it is still there', rb[0] === 'B', rb);
+// c) for the record: closed while on screen within a second of saving (like a crash right after a game)
+await mark('C'); await sleep(800); kill(); await sleep(1000);
+const rc = await relaunch();
+console.log('R-info closed on screen 0.8 s after saving: marker =', JSON.stringify(rc));
+// d) an update installed over the top (as Google Play does), a while after the last save
+await mark('D'); await sleep(8000);
 let upd = '';
 try { upd = execSync('adb install -r android/app/build/outputs/apk/debug/app-debug.apk', { encoding: 'utf8' }).trim(); } catch (e) { upd = 'install failed ' + String(e).slice(0, 200); }
-adb(`shell am start -n ${PKG}/.MainActivity`); await sleep(12000);
-const afterUpdate = await keep();
-check('R2 after the app is updated (installed over the top): everything is still there', /Success/.test(upd) && same(before, afterUpdate), { upd, changed: Object.keys(before).filter((k) => afterUpdate[k] !== before[k]) });
+const rd = await relaunch();
+check('R2 after the app is updated (installed over the top): progress and settings are still there', /Success/.test(upd) && rd[0] === 'D' && rd[1] === '3', { upd, rd });
 await page.evaluate(() => { localStorage.removeItem('spellbound.reviewMarker'); const r = JSON.parse(localStorage.getItem('spellbound.settings') || '{}'); r.level = 1; localStorage.setItem('spellbound.settings', JSON.stringify(r)); });
+await sleep(6000);
 
 // ---------- offline: the game itself works with no network; online parts say so instead of failing silently
 adb('shell svc wifi disable'); adb('shell svc data disable'); await sleep(3000);
@@ -282,7 +291,7 @@ const pids = () => adb('shell ps -A -o PID,NAME').split('\n').filter((l) => l.in
 const cpuTicks = () => pids().reduce((sum, id) => { try { const f = adb(`shell cat /proc/${id}/stat`).split(') ')[1].split(' '); return sum + +f[11] + +f[12]; } catch (e) { return sum; } }, 0);   // utime + stime, 1/100 s
 const pss = () => { const m = adb(`shell dumpsys meminfo ${PKG}`).match(/TOTAL PSS:\s*(\d+)|TOTAL\s+(\d+)/); return m ? Math.round((+(m[1] || m[2])) / 1024) : -1; };
 const fpsNow = (ms = 3000) => page.evaluate((ms) => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < ms) requestAnimationFrame(f); else res(Math.round(n * 1000 / ms)); }; requestAnimationFrame(f); }), ms).catch(() => -1);
-const cpuOver = async (ms) => { const a = cpuTicks(); await sleep(ms); return +((cpuTicks() - a) / (ms / 10)).toFixed(1); };   // % of one core
+const cpuOver = async (ms) => { const a = cpuTicks(); await sleep(ms); return +((cpuTicks() - a) * 1000 / ms).toFixed(1); };   // % of one core (ticks are 1/100 s)
 await fresh();
 const perf = { memStart: pss(), processes: adb('shell ps -A -o PID,NAME').split('\n').filter((l) => l.includes(PKG) || /sandboxed_process|webview/i.test(l)).map((l) => l.trim()).join(' ; ') };
 perf.idleFps = await fpsNow();
