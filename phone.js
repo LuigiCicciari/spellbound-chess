@@ -103,7 +103,11 @@
     nWrap.innerHTML = `<div class="ph-setting-row"><span>Notifications</span><button type="button" class="btn" id="phPushBtn" aria-pressed="${st.on}">${st.on ? 'On' : 'Off'}</button></div>` + what
       + (st.on ? `<div class="ph-setting-row ph-sub"><span>Your move &amp; challenges</span><button type="button" class="btn" data-pref="move" aria-pressed="${st.prefs.move !== false}">${st.prefs.move !== false ? 'On' : 'Off'}</button></div>`
         + `<div class="ph-setting-row ph-sub"><span>Streak reminder (6 pm)</span><button type="button" class="btn" data-pref="daily" aria-pressed="${st.prefs.daily !== false}">${st.prefs.daily !== false ? 'On' : 'Off'}</button></div>` : '');
-    nWrap.querySelector('#phPushBtn').onclick = async () => { if (window.SBPush.state().on) await window.SBPush.off(); else await window.SBPush.on(); renderPushSettings(); };
+    nWrap.querySelector('#phPushBtn').onclick = async () => {
+      if (window.SBPush.state().on) await window.SBPush.off();
+      else { const r = await window.SBPush.on(); if (r && r.error === 'name') openSheet('settings'); }   // v1.13.3: back where you were, still Off
+      renderPushSettings();
+    };
     nWrap.querySelectorAll('[data-pref]').forEach((b) => { b.onclick = async () => { await window.SBPush.pref(b.dataset.pref, b.getAttribute('aria-pressed') !== 'true'); renderPushSettings(); }; });
   }
   window.SBPhoneSettings = renderPushSettings;

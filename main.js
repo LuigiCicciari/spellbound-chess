@@ -3762,7 +3762,7 @@
     // for first, saying why; Cancel leaves notifications off and says so.
     if (!profile.handle && !(await askName({ title: 'Pick a name for notifications',
       text: 'Notifications are linked to a player name: it is how the game knows whose friend games and streak to remind you about. 3–16 letters, numbers or _. Other players see it in friend games, and on the leaderboards if you play Rated games or the daily puzzle.' }))) {
-      toast('Notifications stay off: they need a player name. You can turn them on any time in Settings.', 5000);
+      toast('Notifications stay off until you pick a name.', 4000);
       return { error: 'name' };
     }
     const ap = appPush();
