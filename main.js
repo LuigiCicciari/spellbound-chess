@@ -2429,6 +2429,7 @@
       store.set(PUZZLE_RUN, null);
       updatePuzzleDot();
       p.reward = award(solved ? (p.mistakes === 0 ? 30 : 20) : 5, 'puzzle');   // v1.3.0
+      p.reward.what = solved ? (p.mistakes === 0 ? 'solving it first try' : 'solving it') : 'taking part';   // v1.13.3: what the runes were for
       rewardNotes = p.reward.notes = [];                // v1.4.0
       if (solved) { questEvent('puzzle'); earnBadge('puzzle'); if (p.mistakes === 0) earnBadge('clean'); }
       rewardNotes = null;
@@ -2446,7 +2447,7 @@
   function shareText(day, rec) {
     const slips = rec.mistakes === 0 ? 'first try' : `${rec.mistakes} mistake${rec.mistakes === 1 ? '' : 's'}`;
     const streak = rec.streak || localStreak(day);
-    return `Spellbound Chess 🧩 #${day}\n${rec.solved ? `✅ ${slips} · ${fmtTime(rec.ms)}` : '❌ not solved'}${streak > 1 ? `\n🔥 ${streak} days in a row` : ''}\nluigicicciari.github.io/spellbound-chess`;
+    return `Spellbound Chess 🧩 #${day}\n${rec.solved ? `✅ ${slips} · ${fmtTime(rec.ms)}` : '❌ not solved'}${streak > 1 ? `\n🧩 solved ${streak} days in a row` : ''}\nluigicicciari.github.io/spellbound-chess`;
   }
 
   function showPuzzleResult(day, e, rec, already, note, practice, reward) {
@@ -2455,7 +2456,7 @@
     $('puzzleSub').textContent = already ? `You've done today's puzzle #${day}. A new one arrives in ${untilNext()}.`
       : `Puzzle #${day} · rated ${e.rating} on Lichess · ${day < puzzleDay() ? 'a new puzzle is out now' : `next puzzle in ${untilNext()}`}`;
     const streak = rec.streak || localStreak(day);
-    const cells = [[rec.solved ? fmtTime(rec.ms) : '—', 'TIME'], [String(rec.mistakes), rec.mistakes === 1 ? 'MISTAKE' : 'MISTAKES'], [`🔥 ${streak}`, 'STREAK']];
+    const cells = [[rec.solved ? fmtTime(rec.ms) : '—', 'TIME'], [String(rec.mistakes), rec.mistakes === 1 ? 'MISTAKE' : 'MISTAKES'], [`🧩 ${streak}`, 'PUZZLE STREAK']];   // v1.13.3: days in a row solved, not the 🔥 day streak
     if (rec.rank) cells.push([`#${rec.rank}`, `OF ${rec.of} TODAY`]);
     $('puzzleStats').innerHTML = practice ? '' : cells.map(([a, b]) => `<div><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
     $('puzzleShare').hidden = !!practice; $('puzzleShareBtn').hidden = !!practice;
@@ -2477,7 +2478,7 @@
     if (ladderTab !== 'puzzle') return;
     const mine = puzzleHistory()[day];
     const streak = data && profile.handle ? data.streak : localStreak(day);
-    const head = `<div class="small">Puzzle #${day} · new one in ${untilNext()} · your streak 🔥 ${streak}${mine && mine.solved !== undefined ? '' : ' · <button class="link" id="puzzleTabGo">solve it now</button>'}</div>`;
+    const head = `<div class="small">Puzzle #${day} · new one in ${untilNext()} · your puzzle streak 🧩 ${streak}${mine && mine.solved !== undefined ? '' : ' · <button class="link" id="puzzleTabGo">solve it now</button>'}</div>`;
     if (!data) { body.innerHTML = head + `<div class="empty">${window.SBLadder.isLiveConfigured() ? "Couldn't load the puzzle board." : 'Puzzle board needs the online leaderboard.'}</div>`; }
     else if (!data.top.length) body.innerHTML = head + '<div class="empty">Nobody has solved today’s puzzle yet. Be the first.</div>';
     else {
@@ -2566,6 +2567,20 @@
   });
   function myVersionText() { return (window.SB_CONFIG && window.SB_CONFIG.appVersion) || ''; }
 
+  /* v1.13.3: close the result card to look at the final position; "Show result" (on the board) opens it again.
+     Only for the game that just ended: anything that starts something new (a new game, Replay moves, a puzzle) moves
+     gameToken on, and the button goes away. */
+  let resultClosedFor = -1;
+  function syncReopen() {
+    const b = $('resultReopen'); if (!b) return;
+    b.hidden = !(resultClosedFor === gameToken && gameOver && phase === 'over' && $('resultOverlay').hidden && $('reportOverlay').hidden);
+  }
+  function closeResult() { resultClosedFor = gameToken; $('resultOverlay').hidden = true; syncReopen(); $('resultReopen').focus(); }
+  $('resultClose').onclick = closeResult;
+  $('resultReopen').onclick = () => { $('resultOverlay').hidden = false; syncReopen(); };
+  new MutationObserver(syncReopen).observe($('resultOverlay'), { attributes: true, attributeFilter: ['hidden'] });
+  setInterval(syncReopen, 500);                        // a new game or a replay starting hides it
+
   /* Escape closes whatever dialog is open */
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
@@ -2582,6 +2597,7 @@
     else if (!$('reviewBar').hidden) endReview(true);
     else if (!$('promo').hidden && promoResolve) promoResolve(null);
     else if (!$('hintPanel').hidden) { $('hintPanel').hidden = true; R.showArrow(-1); }
+    else if (!$('resultOverlay').hidden) closeResult();   // v1.13.3: the final position stays on the board
     else if (selected !== null && phase === 'player') clearSelection();
   });
 
@@ -2794,9 +2810,9 @@
   function rewardText(w) {
     if (!w) return '';
     const parts = [];
-    if (w.n > 0) parts.push(`+${w.n} ✦ runes${w.bonus ? ' (first of the day, doubled)' : ''}`);
-    parts.push(`🔥 Day ${w.streak}`);
-    if (w.milestone) parts.push(`${w.streak}-day streak bonus +${w.milestone} ✦`);
+    if (w.n > 0) parts.push(`+${w.n} ✦ runes${w.what ? ' for ' + w.what : ''}${w.bonus ? ' (first of the day, doubled)' : ''}`);
+    parts.push(`🔥 ${w.streak}-day streak`);
+    if (w.milestone) parts.push(`streak bonus +${w.milestone} ✦`);
     if (w.shieldUsed) parts.push(w.shieldUsed === 1 ? 'an ember kept your flame alive' : `${w.shieldUsed} embers kept your flame alive`);
     return parts.join(' · ');
   }
@@ -2814,9 +2830,9 @@
     });
     const total = (w.n || 0) + notes.reduce((a, x) => a + x.n, 0);
     const why = [];
-    if (w.base > 0) why.push(`${w.bonus ? w.base * 2 : w.base} for this ${w.why === 'puzzle' ? 'puzzle' : 'game'}${w.bonus ? ' (doubled: first today)' : ''}`);
-    why.push(`🔥 Day ${w.streak}`);
-    if (w.milestone) why.push(`${w.streak}-day streak +${w.milestone}`);
+    if (w.base > 0) why.push(`${w.bonus ? w.base * 2 : w.base} for ${w.what || (w.why === 'puzzle' ? 'this puzzle' : 'this game')}${w.bonus ? ' (doubled: first today)' : ''}`);
+    why.push(`🔥 ${w.streak}-day streak`);   // v1.13.3: the day streak (any game or puzzle), not the puzzle streak
+    if (w.milestone) why.push(`streak bonus +${w.milestone}`);
     if (w.shieldUsed) why.push(w.shieldUsed === 1 ? 'an ember kept your flame alive' : `${w.shieldUsed} embers kept your flame alive`);
     el.classList.add('rw-card');
     el.innerHTML = (total > 0 ? `<div class="rw-total"><span class="rw-num">+${total.toLocaleString()}</span><span class="rw-unit">✦ runes</span></div>` : '')
@@ -3741,7 +3757,14 @@
   }
   async function pushOn(prefs) {
     if (!pushCan() || pushNeedsHome()) return { error: 'unsupported' };
-    if (!profile.handle && !(await askName())) return { error: 'name' };
+    // v1.13.3: notifications belong to a player on the server (the streak reminder reads the day streak saved there,
+    // and friend games know players by name), and the server keeps a player only with a name. So the name is asked
+    // for first, saying why; Cancel leaves notifications off and says so.
+    if (!profile.handle && !(await askName({ title: 'Pick a name for notifications',
+      text: 'Notifications are linked to a player name: it is how the game knows whose friend games and streak to remind you about. 3–16 letters, numbers or _. Other players see it in friend games, and on the leaderboards if you play Rated games or the daily puzzle.' }))) {
+      toast('Notifications stay off: they need a player name. You can turn them on any time in Settings.', 5000);
+      return { error: 'name' };
+    }
     const ap = appPush();
     if (ap) {                                                          // the app: ask Android/iOS, then register with Firebase
       const perm = await ap.request();
@@ -3801,7 +3824,7 @@
   }
   $('pushAskBtn').onclick = () => pushOn();
   $('pushAskNo').onclick = () => { store.set(PUSH, Object.assign({}, store.get(PUSH, {}) || {}, { dismissed: true })); track('push-not-now'); renderPush(); };
-  window.SBPush = { state: pushState, on: pushOn, off: pushOff, pref: pushPref };
+  window.SBPush = { state: pushState, on: pushOn, off: pushOff, pref: pushPref, hasName: () => !!profile.handle };
   // a notification's link: ?open=puzzle opens today's puzzle
   if (/[?&]open=puzzle\b/.test(location.search)) {
     try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }

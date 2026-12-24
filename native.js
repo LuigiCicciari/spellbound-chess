@@ -18,7 +18,7 @@
 
   // what is open right now, in the order Back should close it
   const shown = (id) => { const el = document.getElementById(id); return !!(el && !el.hidden); };
-  const OVERLAYS = ['fbOverlay', 'pzIntro', 'nameOverlay', 'puzzleOverlay', 'confirmOverlay', 'helpOverlay', 'friendOverlay', 'questOverlay', 'shopOverlay', 'reportOverlay', 'reviewBar', 'promo', 'hintPanel'];
+  const OVERLAYS = ['fbOverlay', 'pzIntro', 'nameOverlay', 'puzzleOverlay', 'confirmOverlay', 'helpOverlay', 'friendOverlay', 'questOverlay', 'shopOverlay', 'reportOverlay', 'reviewBar', 'promo', 'hintPanel', 'resultOverlay'];   // v1.13.3: Back closes the result card too
   function somethingOpen() {
     if (OVERLAYS.some(shown)) return true;
     if (document.querySelector('.ph-sheet.open, .ph-sheet[aria-hidden="false"]')) return true;

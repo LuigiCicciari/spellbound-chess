@@ -988,3 +988,11 @@ html:not(.phone-ui) .controls #newBtn { flex: 1.3; white-space: nowrap; padding-
 /* phones: the welcome card sits under the board, not over it, so its background blur did nothing, and removing a
    blurred layer when Play is tapped left the 3D board black in Android's web view (app, emulator). No blur there. */
 html.phone-ui .welcome-card.below { backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+/* v1.13.3: close the result card to look at the final position; "Show result" brings it back */
+.dialog.result { position: relative; }
+.dialog-x { position: absolute; z-index: 3; top: 8px; right: 8px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: transparent;
+  color: var(--text-2); font-size: 18px; cursor: pointer; }
+.dialog-x:hover, .dialog-x:focus-visible { color: var(--text); background: var(--panel-2); }
+.result-reopen { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 6; min-height: 44px;
+  box-shadow: 0 6px 18px rgba(0,0,0,.45); }
