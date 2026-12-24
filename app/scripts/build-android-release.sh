@@ -49,3 +49,10 @@ cp app/build/outputs/apk/release/app-release.apk "../out/spellbound-chess-$VERSI
 keytool -printcert -jarfile "../out/spellbound-chess-$VERSION-$KIND.apk" | grep -E "SHA256:|Owner:" | head -2 || true
 ls -la ../out
 rm -f "$KS"
+# v1.13.3: what Google Play will read from the bundle: package, version, and the key that signed it
+AAB="../out/spellbound-chess-$VERSION-$KIND.aab"
+APKX="../out/spellbound-chess-$VERSION-$KIND.apk"
+AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+[ -n "$AAPT2" ] && "$AAPT2" dump badging "$APKX" 2>/dev/null | head -1 | sed 's/^/release apk: /'
+unzip -p "$AAB" base/manifest/AndroidManifest.xml | strings | grep -m1 -o 'studio\.spicyflamingo\.[a-z]*' | sed 's/^/release aab package: /'
+keytool -printcert -jarfile "$AAB" 2>/dev/null | grep -m1 'SHA256:' | sed 's/^ */release aab signed by /'
