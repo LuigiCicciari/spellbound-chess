@@ -996,3 +996,4 @@ html.phone-ui .welcome-card.below { backdrop-filter: none; -webkit-backdrop-filt
 .dialog-x:hover, .dialog-x:focus-visible { color: var(--text); background: var(--panel-2); }
 .result-reopen { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 6; min-height: 44px;
   box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+.ph-push .ph-push-note { color: var(--gold, #e0c36d); font-weight: 600; }

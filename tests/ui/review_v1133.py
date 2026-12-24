@@ -41,9 +41,9 @@ async def main():
         check('M-01 tapping Off asks for a name with a notifications title and the reason',
               form['open'] and form['title'] == 'Pick a name for notifications' and 'linked to a player name' in form['help'] and 'Other players see it' in form['help'], form)
         await pg.click('#nameCancel'); await pg.wait_for_timeout(700)
-        after = await pg.evaluate("({ toast: (document.getElementById('toast') || {}).textContent || '', on: window.SBPush.state().on, btn: (document.getElementById('phPushBtn') || {}).textContent, settings: !!document.querySelector('.ph-sheet.open #phPush') })")
+        after = await pg.evaluate("({ toast: (document.getElementById('toast') || {}).textContent || '', on: window.SBPush.state().on, btn: (document.getElementById('phPushBtn') || {}).textContent, settings: !!document.querySelector('.ph-sheet.open #phPush'), note: (document.querySelector('#phPush .ph-push-note') || {}).textContent || '' })")
         check('M-01 Cancel: back in Settings, notifications still Off, and a short message says why',
-              not after['on'] and after['btn'] == 'Off' and 'Notifications stay off until you pick a name' in after['toast'] and after['settings'], after)
+              not after['on'] and after['btn'] == 'Off' and 'Notifications stay off until you pick a name' in after['note'] and after['settings'], after)
         check('M-01 no page errors', not errs, errs[:2]); await c.close()
 
         # ---- S-02 puzzle result card labels and the runes line
