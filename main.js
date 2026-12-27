@@ -2090,7 +2090,9 @@
   const toUci = (m) => window.SBRules.sqName(m.from) + window.SBRules.sqName(m.to) + (m.promotion ? typeOf(m.promotion).toLowerCase() : '');
   const fromUci = (u) => ({ from: window.SBRules.sqIndex(u.slice(0, 2)), to: window.SBRules.sqIndex(u.slice(2, 4)), promotion: u[4] || null });
   const puzzleLocalTime = () => new Date(PUZZLE_EPOCH + puzzleDay() * 86400000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const untilNext = () => { const ms = PUZZLE_EPOCH + puzzleDay() * 86400000 - Date.now(); return `${Math.floor(ms / 3600000)}h ${Math.floor(ms / 60000) % 60}m`; };
+  // v1.13.4: one countdown format for both daily resets, rounded to the nearest minute (the puzzle's used to round down)
+  const fmtLeft = (ms) => { const mins = Math.max(1, Math.round(ms / 60000)); return mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`; };
+  const untilNext = () => fmtLeft(PUZZLE_EPOCH + puzzleDay() * 86400000 - Date.now());
   const puzzleHistory = () => store.get(PUZZLES, {});
   function localStreak(day) {
     const h = puzzleHistory(); let d = h[day] && h[day].solved ? day : day - 1, n = 0;
@@ -3167,9 +3169,8 @@
     return `New quests at midnight your time (in ${untilMidnight()}). The daily puzzle changes at 00:00 UTC, ${puzzleLocalTime()} your time (in ${untilNext()}).`;
   }
   function untilMidnight() {
-    const n = new Date(), m = new Date(n); m.setHours(24, 0, 0, 0);
-    const mins = Math.max(1, Math.round((m - n) / 60000));
-    return mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`;
+    const n = new Date(), m = new Date(n); m.setHours(24, 0, 0, 0);   // the next local midnight (23- or 25-hour days included)
+    return fmtLeft(m - n);
   }
   $('twQuests').onclick = () => { track('quests-open'); renderQuests(); openAtTop('questOverlay', 'questClose'); };
   $('questClose').onclick = () => { $('questOverlay').hidden = true; };
