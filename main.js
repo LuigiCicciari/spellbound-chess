@@ -2089,7 +2089,10 @@
   const fmtTime = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   const toUci = (m) => window.SBRules.sqName(m.from) + window.SBRules.sqName(m.to) + (m.promotion ? typeOf(m.promotion).toLowerCase() : '');
   const fromUci = (u) => ({ from: window.SBRules.sqIndex(u.slice(0, 2)), to: window.SBRules.sqIndex(u.slice(2, 4)), promotion: u[4] || null });
-  const untilNext = () => { const ms = PUZZLE_EPOCH + puzzleDay() * 86400000 - Date.now(); return `${Math.floor(ms / 3600000)}h ${Math.floor(ms / 60000) % 60}m`; };
+  const puzzleLocalTime = () => new Date(PUZZLE_EPOCH + puzzleDay() * 86400000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  // v1.13.4: one countdown format for both daily resets, rounded to the nearest minute (the puzzle's used to round down)
+  const fmtLeft = (ms) => { const mins = Math.max(1, Math.round(ms / 60000)); return mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`; };
+  const untilNext = () => fmtLeft(PUZZLE_EPOCH + puzzleDay() * 86400000 - Date.now());
   const puzzleHistory = () => store.get(PUZZLES, {});
   function localStreak(day) {
     const h = puzzleHistory(); let d = h[day] && h[day].solved ? day : day - 1, n = 0;
@@ -2456,7 +2459,8 @@
     $('puzzleSub').textContent = already ? `You've done today's puzzle #${day}. A new one arrives in ${untilNext()}.`
       : `Puzzle #${day} · rated ${e.rating} on Lichess · ${day < puzzleDay() ? 'a new puzzle is out now' : `next puzzle in ${untilNext()}`}`;
     const streak = rec.streak || localStreak(day);
-    const cells = [[rec.solved ? fmtTime(rec.ms) : '—', 'TIME'], [String(rec.mistakes), rec.mistakes === 1 ? 'MISTAKE' : 'MISTAKES'], [`🧩 ${streak}`, 'PUZZLE STREAK']];   // v1.13.3: days in a row solved, not the 🔥 day streak
+    const spent = Number(rec.ms) > 0;                   // v1.13.4: time spent shows even when not solved (QA #25061 S-03)
+    const cells = [[rec.solved || spent ? fmtTime(rec.ms) : '—', rec.solved ? 'SOLVED IN' : 'TIME SPENT · NOT SOLVED'], [String(rec.mistakes), rec.mistakes === 1 ? 'MISTAKE' : 'MISTAKES'], [`🧩 ${streak}`, 'PUZZLE STREAK']];   // v1.13.3: days in a row solved, not the 🔥 day streak
     if (rec.rank) cells.push([`#${rec.rank}`, `OF ${rec.of} TODAY`]);
     $('puzzleStats').innerHTML = practice ? '' : cells.map(([a, b]) => `<div><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
     $('puzzleShare').hidden = !!practice; $('puzzleShareBtn').hidden = !!practice;
@@ -2478,7 +2482,7 @@
     if (ladderTab !== 'puzzle') return;
     const mine = puzzleHistory()[day];
     const streak = data && profile.handle ? data.streak : localStreak(day);
-    const head = `<div class="small">Puzzle #${day} · new one in ${untilNext()} · your puzzle streak 🧩 ${streak}${mine && mine.solved !== undefined ? '' : ' · <button class="link" id="puzzleTabGo">solve it now</button>'}</div>`;
+    const head = `<div class="small">Puzzle #${day} · new one in ${untilNext()} (${puzzleLocalTime()} your time, 00:00 UTC) · your puzzle streak 🧩 ${streak}${mine && mine.solved !== undefined ? '' : ' · <button class="link" id="puzzleTabGo">solve it now</button>'}</div>`;
     if (!data) { body.innerHTML = head + `<div class="empty">${window.SBLadder.isLiveConfigured() ? "Couldn't load the puzzle board." : 'Puzzle board needs the online leaderboard.'}</div>`; }
     else if (!data.top.length) body.innerHTML = head + '<div class="empty">Nobody has solved today’s puzzle yet. Be the first.</div>';
     else {
@@ -2802,7 +2806,7 @@
 
   // runes for a finished game: short games earn nothing, so instant resigns don't farm
   function gameRunes(res, plies) {
-    if (plies < 10) return 0;
+    if (plies < 10) return 0;                           // the same 5 moves each as MIN_PLIES (quests)
     if (friend) return res === 'W' ? 25 : res === 'D' ? 15 : 10;
     const base = res === 'W' ? 10 + 5 * level : res === 'D' ? 10 : 5;
     return base + (rated() ? 5 : 0);
@@ -2996,7 +3000,15 @@
     r.extra = Object.assign({}, r.extra, { eq }); store.set(REWARDS, r);
     rwAddPending({ extra: true }); renderRewards();
   }
-  $('twBuy').onclick = () => { track('shop-open'); renderShop(); $('shopOverlay').hidden = false; $('shopClose').focus(); };
+  /* v1.13.4: a scrolling dialog opens at its top. Focusing its Close button (at the bottom) used to scroll the dialog
+     down to it, so the shop opened at the Stone section with its title, balance and embers out of sight (QA #25061 M-01). */
+  function openAtTop(overlayId, focusId) {
+    const ov = $(overlayId); ov.hidden = false;
+    const d = ov.querySelector('.dialog'); if (d) d.scrollTop = 0;
+    try { $(focusId).focus({ preventScroll: true }); } catch (e) { $(focusId).focus(); }
+    if (d) d.scrollTop = 0;
+  }
+  $('twBuy').onclick = () => { track('shop-open'); renderShop(); openAtTop('shopOverlay', 'shopClose'); };
   $('shopClose').onclick = () => { $('shopOverlay').hidden = true; };
   $('shopOverlay').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
@@ -3015,7 +3027,7 @@
      with other devices by the server (union / highest count), so nothing earned anywhere is lost. */
   const QUEST_RUNES = 15, CHEST_RUNES = 40, BADGE_RUNES = 25;
   const QUESTS = [
-    { id: 'finish', goal: 1, text: 'Finish a game against the stones' },
+    { id: 'finish', goal: 1, text: 'Finish a game against the stones (5+ moves each)' },
     { id: 'win', goal: 1, text: 'Win a game' },
     { id: 'win3', goal: 1, text: 'Beat Level 3 or higher' },
     { id: 'quick', goal: 1, text: 'Win in 30 moves or fewer' },
@@ -3112,14 +3124,18 @@
     }
   }
   // a game that finished here (after its runes): quests and badges, shown on the result card
+  const MIN_PLIES = 10;                                 // runes and the "finish a game" quest need 5 moves each (anti-farming)
   function gameQuests(res, reason, plies) {
-    if (watching || puzzle || plies < 2) return;
+    if (watching || puzzle) return;
+    // v1.13.4: say why a short game earned nothing (QA #25061 M-02). The rule itself is unchanged.
+    if (!friend && plies < MIN_PLIES) note('Too short to count: a game earns runes and quests after 5 moves each.');
+    if (plies < 2) return;
     const won = res === 'W', moves = Math.ceil(plies / 2);
     if (friend) {
       earnBadge('friend'); if (won) earnBadge('friend-win');
       return;
     }
-    if (plies >= 10) questEvent('finish');
+    if (plies >= MIN_PLIES) questEvent('finish');
     if (!won) return;
     questEvent('win');
     if (level >= 3) questEvent('win3');
@@ -3140,20 +3156,23 @@
     const r = rewards(), q = questState(r), list = todaysQuests();
     $('questList').innerHTML = list.map((x) => {
       const n = q.p[x.id] || 0, done = q.done.includes(x.id);
-      return `<li class="${done ? 'done' : ''}"><span class="qk" aria-hidden="true">${done ? '✓' : ''}</span><span class="qt">${esc(x.text)}</span><span class="qn">${done ? `+${QUEST_RUNES} ✦` : x.goal > 1 ? `${n}/${x.goal}` : `${QUEST_RUNES} ✦`}</span></li>`;
+      return `<li class="${done ? 'done' : ''}"><span class="qk" aria-hidden="true">${done ? '✓' : ''}</span><span class="qt">${esc(x.text)}</span><span class="qn">${done ? `+${QUEST_RUNES} ✦` : x.goal > 1 ? `${n}/${x.goal} · ${QUEST_RUNES} ✦` : `${QUEST_RUNES} ✦`}</span></li>`;
     }).join('');
-    $('questChest').textContent = q.chest ? `All three done today. The chest gave +${CHEST_RUNES} ✦. New quests in ${untilMidnight()}.`
-      : `Finish all three for a chest of +${CHEST_RUNES} ✦. New quests in ${untilMidnight()}.`;
+    $('questChest').textContent = (q.chest ? `All three done today. The chest gave +${CHEST_RUNES} ✦.` : `Finish all three for a chest of +${CHEST_RUNES} ✦.`)
+      + ` ${resetTimes()}`;
     const got = (r.extra && r.extra.b) || {};
     $('badgeCount').textContent = `${Object.keys(got).filter((k) => BADGES.some((b) => b.id === k)).length} of ${BADGES.length}`;
     $('badgeGrid').innerHTML = BADGES.map((b) => `<div class="badge${got[b.id] ? ' got' : ''}" title="${esc(b.text)}"><span class="bi" aria-hidden="true">${b.icon}</span><b>${esc(b.name)}</b><span class="small">${got[b.id] ? 'Earned' : esc(b.text)}</span></div>`).join('');
   }
-  function untilMidnight() {
-    const n = new Date(), m = new Date(n); m.setHours(24, 0, 0, 0);
-    const mins = Math.max(1, Math.round((m - n) / 60000));
-    return mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`;
+  // v1.13.4: the two daily resets differ: quests at midnight on this device, the puzzle at 00:00 UTC (QA #25061 S-04)
+  function resetTimes() {
+    return `New quests at midnight your time (in ${untilMidnight()}). The daily puzzle changes at 00:00 UTC, ${puzzleLocalTime()} your time (in ${untilNext()}).`;
   }
-  $('twQuests').onclick = () => { track('quests-open'); renderQuests(); $('questOverlay').hidden = false; $('questClose').focus(); };
+  function untilMidnight() {
+    const n = new Date(), m = new Date(n); m.setHours(24, 0, 0, 0);   // the next local midnight (23- or 25-hour days included)
+    return fmtLeft(m - n);
+  }
+  $('twQuests').onclick = () => { track('quests-open'); renderQuests(); openAtTop('questOverlay', 'questClose'); };
   $('questClose').onclick = () => { $('questOverlay').hidden = true; };
 
   /* ---------- play a friend (v1.2.0) ----------
