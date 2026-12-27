@@ -997,3 +997,6 @@ html.phone-ui .welcome-card.below { backdrop-filter: none; -webkit-backdrop-filt
 .result-reopen { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 6; min-height: 44px;
   box-shadow: 0 6px 18px rgba(0,0,0,.45); }
 .ph-push .ph-push-note { color: var(--gold, #e0c36d); font-weight: 600; }
+
+/* v1.13.4: space between the two notification switches (they touched; QA #25061 S-02) */
+.ph-push .ph-sub + .ph-sub { margin-top: 10px; }
